@@ -33,5 +33,10 @@ int main(){
  require(rms(render(0,1,1,0))>.01&&rms(render(0,1,0,1))>.01);
  {dvd::Synth s;s.prepare(48000);s.p.cutoff=10000;s.p.mix=0;s.midi(36,true);for(int i=0;i<4800;++i)s.next();s.p.wave=2;s.p.mode=2;for(int i=0;i<4800;++i)require(std::isfinite(s.next()));s.p.gain1=0;for(int i=0;i<24000;++i)s.next();require(s.oscGainA<.0001);}
  {dvd::Synth a,b;a.prepare(48000);b.prepare(48000);for(auto* s:{&a,&b}){s->p.cutoff=16000;s->p.mix=0;s->p.env=0;s->p.mode=1;s->midi(36,true);}for(int i=0;i<24000;++i){a.next();b.next();}b.p.wave=1;double delta=0;for(int i=0;i<4096;++i){float d=a.next()-b.next();delta+=d*d;}require(delta>1);}
+ // Hard sync resets at fractional master wrap; oscillator modulation is phase-continuous.
+ {dvd::Osc a,b;a.p=.9f;b.p=.3f;a.next(200,1000,0,.5);require(a.wrap>=0&&a.wrap<=1);b.next(300,1000,0,.5,a.wrap);require(std::abs(b.p-.15f)<.001f);}
+ {dvd::Synth s;s.prepare(48000);s.p.glide=.1f;s.p.glideMode=1;s.midi(36,true);for(int i=0;i<1000;++i)s.next();s.midi(48,true);require(s.currentPitch==36);for(int i=0;i<2400;++i)s.next();require(s.currentPitch>44&&s.currentPitch<48);s.midi(48,false);require(s.note==36);}
+ {dvd::Synth s;s.p.repeat=2;s.p.shSeed=3456;float vals[8];for(auto& x:vals){s.refreshSH();x=s.heldRandom;}for(float x:vals){s.refreshSH();require(s.heldRandom==x);}s.p.sync=1;s.clockHost(0);float first=s.heldRandom;s.clockHost(2);require(s.heldRandom==first);s.clockHost(0);require(s.heldRandom==first);}
+ {dvd::Synth a,b;a.prepare(48000);b.prepare(48000);for(auto* s:{&a,&b}){s->p.wave=0;s->p.mix=1;s->p.oct2=1;s->p.detune=500;s->p.cutoff=16000;s->p.env=0;s->midi(36,true);}b.p.hardSync=1;double d=0;for(int i=0;i<12000;++i){float y=a.next()-b.next();d+=y*y;}require(d>1);b.p.fmRoute=1;b.p.fm=1.5f;for(int i=0;i<24000;++i)require(std::isfinite(b.next()));}
  std::cout<<"DSP stability, release, arp octave and panic passed\n";
 }

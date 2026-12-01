@@ -1,5 +1,5 @@
 # DVD / BASS — Circuit Lab 001
-A monophonic virtual-analog research instrument. Two oscillators, phase-stable DCO pulse with PWM, biased nonlinear mixer, implicit zero-delay nonlinear four-pole ladder, envelopes, arpeggiator, tempo sample-and-hold, joystick, ribbon and punch pad. Eight factory starting points. **Raw Circuit** is the startup patch and uses the new analog-inspired core. The first five presets retain their IDs but sound different under the new engine.
+A monophonic virtual-analog research instrument. Two oscillators, phase-stable DCO pulse with PWM, biased nonlinear mixer, implicit zero-delay nonlinear four-pole ladder, envelopes, arpeggiator, tempo sample-and-hold, joystick, ribbon and punch pad. Twelve factory starting points. **Raw Circuit** is the startup patch and uses the new analog-inspired core. The first five presets retain their IDs but sound different under the new engine.
 
 ## Quickstart
 Clone this repository and install Git, CMake 3.22+ and a C++ compiler. JUCE 8.0.6 is fetched by CMake on first configure. Review JUCE licensing before distribution.
@@ -13,3 +13,5 @@ VCO 1 GAIN and VCO 2 GAIN independently control pre-mixer levels; VCO BLEND reta
 
 Set oscillator 1 to DCO for stable pitch; PWM or joystick X changes width. Joystick Y opens the filter; ribbon bends by an octave; hold PUNCH for extra mixer drive. ARP UP walks held pitches and octaves; swing alternates step length; gate controls note length. FREE follows BPM, LOCK aligns S&H with host PPQ while playing, NOTE refreshes on note events. Standalone falls back to 120 BPM. Preset Riot Bass is a general aggressive rave bass, not a reconstruction of another instrument.
 See [DSP notes](docs/DSP.md) and [status / roadmap](docs/STATUS.md).
+
+0.3 adds VCO octave/tune, directional hard sync and exponential FM, legato/always glide, independent S&H clock, slew and seeded repeats. The Signal Field shows the live output, cutoff and S&H. New presets: Sync Stab, Glide Circuit, Clockwork, FM Grit. Existing preset IDs remain unchanged.

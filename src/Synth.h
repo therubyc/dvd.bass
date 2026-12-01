@@ -12,14 +12,25 @@ inline float blep(float t,float d){
  return 0;
 }
 struct Osc {
- float p=0;
- float next(float frequency,float rate,int shape,float width){
+ float p=0, syncTail=0, wrap=-1;
+ static float raw(float t,int shape,float width){if(shape==0)return 2*t-1;if(shape==2)return std::sin(2*pi*t);return t<width?1.f:-1.f;}
+ float next(float frequency,float rate,int shape,float width,float reset=-1){
   float d=clamp(frequency/rate,0.000001f,0.45f), t=p;
+  wrap=(t+d>=1)?(1-t)/d:-1;
   p+=d; if(p>=1)p-=1;
-  if(shape==0)return 2*t-1-blep(t,d);
-  if(shape==2)return std::sin(2*pi*t);
-  float q=t-width; if(q<0)q+=1;
-  return (t<width?1.f:-1.f)+blep(t,d)-blep(q,d);
+  float y;
+  if(shape==0)y=2*t-1-blep(t,d);
+  else if(shape==2)y=std::sin(2*pi*t);
+  else {float q=t-width;if(q<0)q+=1;y=(t<width?1.f:-1.f)+blep(t,d)-blep(q,d);}
+  y+=syncTail;syncTail=0;
+  if(reset>=0 && reset<=1){
+   float before=t+d*reset;before-=std::floor(before);
+   float jump=raw(0,shape,width)-raw(before,shape,width);
+   // Fractional reset: correct samples immediately before and after the discontinuity.
+   y+=.5f*jump*(1-reset)*(1-reset);
+   syncTail=-.5f*jump*reset*reset;p=d*(1-reset);
+  }
+  return y;
  }
 };
 // Implicit trapezoidal integration of a normalized nonlinear transistor ladder.
@@ -79,18 +90,43 @@ inline float analogVco(float v,int shape,float colour){
 }
 struct Params {
  float cutoff=620,res=.35f,drive=1.5f,mix=.4f,pwm=.46f,detune=7,env=2.2f,attack=.005f,decay=.18f,sustain=.45f,release=.12f,sh=0,swing=.12f,gate=.58f,volume=.58f,x=0,y=0,ribbon=0,pad=0;
- float gain1=1,gain2=1;
+ float gain1=1,gain2=1,tune1=0,oct1=0,oct2=0,glide=0,fm=0,shSlew=0,shSeed=12345;
+ int hardSync=0,fmRoute=0,glideMode=0,repeat=0,shRate=0;
  int wave=0,wave2=0,mode=0,arp=0,octaves=1,sync=0,rate=4;
 };
 struct Synth {
  Params p; float sr=48000,bpm=120,amp=0,fe=0,cut=620,heldRandom=0;
  std::array<bool,128> held{}; std::array<uint64_t,128> order{}; uint64_t serial=0; int note=-1; unsigned step=0; bool wasArp=false;
- bool on=false,attackStage=false; float phase=2,shPhase=1;
+ bool on=false,attackStage=false,pitchReady=false; float phase=2,shPhase=1,currentPitch=0,shValue=0,lastA=0,lastB=0; unsigned shIndex=0; uint32_t lastSeed=12345; int lastRepeat=0; int64_t hostStep=0; bool hostLocked=false,hostStepReady=false;
  Osc a,b; Ladder ladder; Decimator decimator; float oscGainA=1,oscGainB=1,modePure=0,modeFault=0,rail=0; bool circuitInitialized=false; float driftA=0,driftB=0,driftTargetA=0,driftTargetB=0,dc=0; unsigned driftClock=0; uint32_t rng=12345, analogRng=654321;
  float analogRandom(){analogRng^=analogRng<<13;analogRng^=analogRng>>17;analogRng^=analogRng<<5;return float(analogRng>>8)/8388608.f-1;}
  float random(){rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;return float(rng>>8)/8388608.f-1;}
  void prepare(float s){*this=Synth{};sr=s;}
- void trigger(int n){note=n;on=true;attackStage=true;fe=1;if(p.sync==2){heldRandom=random();shPhase=0;}}
+ void refreshSH(){
+  uint32_t seed=uint32_t(clamp(p.shSeed,1,65535));
+  if(seed!=lastSeed||p.repeat!=lastRepeat){lastSeed=seed;lastRepeat=p.repeat;shIndex=0;rng=seed;}
+  unsigned length=p.repeat==0?0:unsigned(1<<(p.repeat+1));
+  if(length&&shIndex%length==0)rng=seed;
+  heldRandom=random();++shIndex;
+ }
+ void clockHost(double ppq){
+  int clock=p.shRate?1<<(p.shRate-1):p.rate;
+  int64_t index=int64_t(std::floor(ppq*clock));
+  if(!hostStepReady||index!=hostStep){
+   // Deterministic host-aligned repeat, even after seeking.
+   if(p.repeat){unsigned len=1u<<(p.repeat+1);unsigned slot=unsigned((index%int64_t(len)+len)%len);rng=uint32_t(clamp(p.shSeed,1,65535));lastSeed=rng;lastRepeat=p.repeat;shIndex=0;for(unsigned i=0;i<=slot;++i)refreshSH();}
+   else refreshSH();
+   hostStep=index;hostStepReady=true;
+  }
+  hostLocked=true;
+ }
+ void trigger(int n){
+  bool overlap=on;
+  if(!pitchReady||p.glide<=0||(p.glideMode==1&&!overlap)){currentPitch=float(n);pitchReady=true;}
+  note=n;on=true;
+  if(!(p.glideMode==1&&overlap)){attackStage=true;fe=1;}
+  if(p.sync==2){refreshSH();shPhase=0;}
+ }
  void midi(int n,bool down){
   if(n<0||n>127)return;
   bool empty=true;for(bool h:held)empty&=!h;
@@ -113,12 +149,20 @@ struct Synth {
     phase+=inc;
    }
   }
-  shPhase+=inc;
-  if(shPhase>=1){shPhase-=1;if(p.sync!=2)heldRandom=random();}
+  if(!(hostLocked&&p.sync==1)){
+   hostStepReady=false;int clock=p.shRate?1<<(p.shRate-1):p.rate;
+   shPhase+=bpm/60.f*clock/sr;
+   if(shPhase>=1){shPhase-=1;if(p.sync!=2)refreshSH();}
+  }
+  hostLocked=false;
+  if(p.shSlew<=0)shValue=heldRandom;
+  else shValue+=(1-std::exp(-1/(sr*std::max(.0001f,p.shSlew))))*(heldRandom-shValue);
   if(attackStage&&on){amp+=(1.2f-amp)*(1-std::exp(-1.792f/(std::max(.001f,p.attack)*sr)));if(amp>=1){amp=1;attackStage=false;}}
   else {float target=on?p.sustain:0;float tau=on?p.decay:p.release;amp+=(target-amp)*(1-std::exp(-1/(sr*std::max(.001f,tau))));}
   fe*=std::exp(-1/(sr*std::max(.001f,p.decay)));
-  float hz=440*std::exp2((note-69+p.ribbon*12)/12.f);
+  if(p.glide<=0||!pitchReady)currentPitch=float(note);
+  else currentPitch+=(1-std::exp(-3.f/(sr*std::max(.001f,p.glide))))*(note-currentPitch);
+  float hz=440*std::exp2((currentPitch-69+p.ribbon*12)/12.f);
   // Slow independent VCO drift is separate from musical sample-and-hold.
   if(++driftClock>=unsigned(sr*.04f)){driftClock=0;driftTargetA=analogRandom();driftTargetB=analogRandom();}
   float driftSlew=1-std::exp(-1/(sr*.12f));
@@ -131,15 +175,20 @@ struct Synth {
   modePure+=smooth*((p.mode==0?1.f:0.f)-modePure);
   modeFault+=smooth*((p.mode==2?1.f:0.f)-modeFault);
   float colour=.39f-.25f*modePure+.26f*modeFault;
-  float goal=clamp(p.cutoff*std::exp2(p.env*fe+p.sh*heldRandom+p.y*3),25.f,sr*.38f);
+  float goal=clamp(p.cutoff*std::exp2(p.env*fe+p.sh*shValue+p.y*3),25.f,sr*.38f);
   cut+=(1-std::exp(-1/(sr*.0014f)))*(goal-cut);
   float rate=sr*4;
-  float freqA=hz*(p.wave==3?1:std::exp2((driftA*colour*8)/1200));
-  float freqB=hz*std::exp2((p.detune+driftB*colour*9)/1200);
+  float freqA=hz*std::exp2(p.oct1+p.tune1/1200)*(p.wave==3?1:std::exp2((driftA*colour*8)/1200));
+  float freqB=hz*std::exp2(p.oct2+(p.detune+driftB*colour*9)/1200);
   for(int j=0;j<4;++j){
    float w=clamp(p.pwm+p.x*.25f+heldRandom*(p.mode==2?.025f:0),.08f,.92f);
-   float v=a.next(freqA,rate,p.wave==3?1:p.wave,w);
-   float u=b.next(freqB,rate,p.wave2,w);
+   float fa=freqA,fb=freqB;
+   if(p.fmRoute==1&&p.fm>0)fb*=std::exp2(p.fm*lastA);
+   if(p.fmRoute==2&&p.fm>0)fa*=std::exp2(p.fm*lastB);
+   float v,u;
+   if(p.hardSync==2){u=b.next(fb,rate,p.wave2,w);v=a.next(fa,rate,p.wave==3?1:p.wave,w,b.wrap);}
+   else {v=a.next(fa,rate,p.wave==3?1:p.wave,w);u=b.next(fb,rate,p.wave2,w,p.hardSync==1?a.wrap:-1);}
+   lastA=v;lastB=u;
    if(p.wave!=3)v=analogVco(v,p.wave,colour);
    // VCO pulse has modest AC-coupled ramp/droop; DCO pulse remains phase-stable and uncoloured.
    if(p.wave==1)v+=.14f*(2*a.p-1)*(1-.35f*modePure);
