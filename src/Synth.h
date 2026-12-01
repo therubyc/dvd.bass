@@ -79,13 +79,14 @@ inline float analogVco(float v,int shape,float colour){
 }
 struct Params {
  float cutoff=620,res=.35f,drive=1.5f,mix=.4f,pwm=.46f,detune=7,env=2.2f,attack=.005f,decay=.18f,sustain=.45f,release=.12f,sh=0,swing=.12f,gate=.58f,volume=.58f,x=0,y=0,ribbon=0,pad=0;
+ float gain1=1,gain2=1;
  int wave=0,wave2=0,mode=0,arp=0,octaves=1,sync=0,rate=4;
 };
 struct Synth {
  Params p; float sr=48000,bpm=120,amp=0,fe=0,cut=620,heldRandom=0;
  std::array<bool,128> held{}; std::array<uint64_t,128> order{}; uint64_t serial=0; int note=-1; unsigned step=0; bool wasArp=false;
  bool on=false,attackStage=false; float phase=2,shPhase=1;
- Osc a,b; Ladder ladder; Decimator decimator; float driftA=0,driftB=0,driftTargetA=0,driftTargetB=0,dc=0; unsigned driftClock=0; uint32_t rng=12345, analogRng=654321;
+ Osc a,b; Ladder ladder; Decimator decimator; float oscGainA=1,oscGainB=1,modePure=0,modeFault=0,rail=0; bool circuitInitialized=false; float driftA=0,driftB=0,driftTargetA=0,driftTargetB=0,dc=0; unsigned driftClock=0; uint32_t rng=12345, analogRng=654321;
  float analogRandom(){analogRng^=analogRng<<13;analogRng^=analogRng>>17;analogRng^=analogRng<<5;return float(analogRng>>8)/8388608.f-1;}
  float random(){rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;return float(rng>>8)/8388608.f-1;}
  void prepare(float s){*this=Synth{};sr=s;}
@@ -122,7 +123,14 @@ struct Synth {
   if(++driftClock>=unsigned(sr*.04f)){driftClock=0;driftTargetA=analogRandom();driftTargetB=analogRandom();}
   float driftSlew=1-std::exp(-1/(sr*.12f));
   driftA+=driftSlew*(driftTargetA-driftA);driftB+=driftSlew*(driftTargetB-driftB);
-  float colour=p.mode==0?.14f:p.mode==1?.39f:.65f;
+  // Phase-continuous oscillator level changes and smoothed circuit switching.
+  const float smooth=1-std::exp(-1/(sr*.006f));
+  oscGainA+=smooth*(clamp(p.gain1,0,1.5f)-oscGainA);
+  oscGainB+=smooth*(clamp(p.gain2,0,1.5f)-oscGainB);
+  if(!circuitInitialized){modePure=p.mode==0?1.f:0.f;modeFault=p.mode==2?1.f:0.f;circuitInitialized=true;}
+  modePure+=smooth*((p.mode==0?1.f:0.f)-modePure);
+  modeFault+=smooth*((p.mode==2?1.f:0.f)-modeFault);
+  float colour=.39f-.25f*modePure+.26f*modeFault;
   float goal=clamp(p.cutoff*std::exp2(p.env*fe+p.sh*heldRandom+p.y*3),25.f,sr*.38f);
   cut+=(1-std::exp(-1/(sr*.0014f)))*(goal-cut);
   float rate=sr*4;
@@ -133,15 +141,29 @@ struct Synth {
    float v=a.next(freqA,rate,p.wave==3?1:p.wave,w);
    float u=b.next(freqB,rate,p.wave2,w);
    if(p.wave!=3)v=analogVco(v,p.wave,colour);
+   // VCO pulse has modest AC-coupled ramp/droop; DCO pulse remains phase-stable and uncoloured.
+   if(p.wave==1)v+=.14f*(2*a.p-1)*(1-.35f*modePure);
+   if(p.wave2==1)u+=.12f*(2*b.p-1)*(1-.35f*modePure);
    u=analogVco(u,p.wave2,colour*.85f);
-   float mix=v*(1-p.mix)+u*p.mix;
+   float mix=v*(1-p.mix)*oscGainA+u*p.mix*oscGainB;
    // Biased mixer creates even harmonics and intermodulation before filtering.
    float gain=(p.drive+p.pad*3)*(1+colour*.8f), bias=colour*.22f;
-   float input=1.35f*(std::tanh(gain*mix+bias)-std::tanh(bias));
-   float filtered=ladder.next(input,cut,rate,p.res,colour*.035f);
+   // IRON is the original 0.2 sound. PURE deliberately has more headroom.
+   float ironInput=1.35f*(std::tanh(gain*mix+bias)-std::tanh(bias));
+   float pureGain=.35f+.24f*(p.drive+p.pad*3);
+   float pureInput=.9f*std::tanh(pureGain*mix);
+   // FAULT models a biased, low-headroom stage plus slow supply sag.
+   float hot=(p.drive+p.pad*3)*2.1f*mix;
+   rail+=(1-std::exp(-1/(rate*.018f)))*(std::min(1.f,std::abs(hot))-rail);
+   float faultInput=1.12f*(std::tanh(hot+.62f)-std::tanh(.62f))*(1-.32f*rail);
+   float input=ironInput*(1-modePure-modeFault)+pureInput*modePure+faultInput*modeFault;
+   float filtered=ladder.next(input,cut*(1-.14f*modeFault*rail),rate,clamp(p.res*(1+.10f*modeFault),0,1),colour*.035f+.07f*modeFault);
    // Asymmetric VCA transfer; output is DC blocked after decimation.
    float signal=filtered*amp*(.85f+.15f*amp);
-   decimator.push(std::tanh(signal*(2.3f+colour)+bias)-std::tanh(bias));
+   float ironOut=std::tanh(signal*(2.3f+colour)+bias)-std::tanh(bias);
+   float pureOut=1.35f*std::tanh(signal*1.35f);
+   float faultOut=.82f*(std::tanh(signal*4.3f+.35f)-std::tanh(.35f));
+   decimator.push(ironOut*(1-modePure-modeFault)+pureOut*modePure+faultOut*modeFault);
   }
   float sample=decimator.output();
   dc+=(1-std::exp(-2*pi*8/sr))*(sample-dc);

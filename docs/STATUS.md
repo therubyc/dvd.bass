@@ -9,3 +9,6 @@ CI run #1: Windows MSVC rejected unsigned initialization of the negative note se
 
 ## Circuit Engine 0.2 — 2026-12-01
 Implemented implicit nonlinear zero-delay feedback, VCO curvature and independent pitch drift, biased mixer, nonlinear VCA, capacitor-style attack and 95-tap oversampling decimator. Raw Circuit is the startup preset. Local Windows GCC core tests pass at 44.1/48/96 kHz across modes, plus filter selectivity, resonant boost, rejection of a 30 kHz internal tone (>50 dB relative to 1 kHz energy), stable DCO phase, PolyBLEP, note priority, release, arp and panic. No calibrated hardware or listening comparison yet. Full JUCE/plugin build and CPU profiling pending; GitHub CI should build Windows and macOS.
+
+## Circuit contrast 0.2.1
+Added individual smoothed VCO gains, explicit choice-index reads, differentiated PURE/IRON/FAULT profiles, Electro Wire factory patch. Windows GCC core tests pass including normalized waveform/circuit difference, oscillator gain mute and held-note waveform switching. Full host/plugin UI testing pending.
