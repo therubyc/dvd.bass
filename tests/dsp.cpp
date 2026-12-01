@@ -21,5 +21,17 @@ int main(){
  require(decimate(30000)<.00001*decimate(1000));
  // DCO fundamental is independent of analog drift and circuit mode.
  {dvd::Synth s;s.prepare(48000);s.p.wave=3;s.p.mode=2;s.midi(69,true);for(int i=0;i<48000;++i)s.next();require(std::min(s.a.p,1-s.a.p)<.02f);}
+ // Exercise live wave and circuit selection through the real DSP path.
+ auto render=[](int shape,int mode,float ga,float gb){dvd::Synth s;s.prepare(48000);s.p.wave=shape;s.p.mode=mode;s.p.mix=.48f;s.p.gain1=ga;s.p.gain2=gb;s.p.cutoff=16000;s.p.env=0;s.p.res=.3f;s.p.sustain=1;s.p.drive=2.4f;s.midi(36,true);std::array<float,4096> a{};for(int i=0;i<24000;++i)s.next();for(auto& x:a)x=s.next();return a;};
+ auto rms=[](const auto& a){double v=0;for(float x:a)v+=x*x;return std::sqrt(v/a.size());};
+ auto difference=[&](const auto& a,const auto& b){double aa=rms(a),bb=rms(b),d=0;for(size_t i=0;i<a.size();++i){double x=a[i]/aa-b[i]/bb;d+=x*x;}return std::sqrt(d/a.size());};
+ auto saw=render(0,1,1,0),pulse=render(1,1,1,0),sine=render(2,1,1,0),dco=render(3,1,1,0);
+ require(difference(saw,pulse)>.15&&difference(saw,sine)>.15&&difference(pulse,sine)>.15&&difference(pulse,dco)>.05);
+ auto pure=render(0,0,1,1),iron=render(0,1,1,1),fault=render(0,2,1,1);
+ require(difference(pure,iron)>.08&&difference(iron,fault)>.08&&difference(pure,fault)>.08);
+ require(rms(render(0,1,0,0))<.0001);
+ require(rms(render(0,1,1,0))>.01&&rms(render(0,1,0,1))>.01);
+ {dvd::Synth s;s.prepare(48000);s.p.cutoff=10000;s.p.mix=0;s.midi(36,true);for(int i=0;i<4800;++i)s.next();s.p.wave=2;s.p.mode=2;for(int i=0;i<4800;++i)require(std::isfinite(s.next()));s.p.gain1=0;for(int i=0;i<24000;++i)s.next();require(s.oscGainA<.0001);}
+ {dvd::Synth a,b;a.prepare(48000);b.prepare(48000);for(auto* s:{&a,&b}){s->p.cutoff=16000;s->p.mix=0;s->p.env=0;s->p.mode=1;s->midi(36,true);}for(int i=0;i<24000;++i){a.next();b.next();}b.p.wave=1;double delta=0;for(int i=0;i<4096;++i){float d=a.next()-b.next();delta+=d*d;}require(delta>1);}
  std::cout<<"DSP stability, release, arp octave and panic passed\n";
 }
