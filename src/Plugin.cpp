@@ -13,20 +13,21 @@ static AudioProcessorValueTreeState::ParameterLayout layout(){
 class Processor final:public AudioProcessor{
 public:
  AudioProcessorValueTreeState state{*this,nullptr,"DVD",layout()};dvd::Synth synth;MidiKeyboardState keys;
- Processor():AudioProcessor(BusesProperties().withOutput("Output",AudioChannelSet::stereo(),true)){setCurrentProgram(0);}
+ Processor():AudioProcessor(BusesProperties().withOutput("Output",AudioChannelSet::stereo(),true)){setCurrentProgram(5);}
  const String getName()const override{return "DVD BASS";}
  bool acceptsMidi()const override{return true;}bool producesMidi()const override{return false;}bool isMidiEffect()const override{return false;}double getTailLengthSeconds()const override{return 3;}
- int getNumPrograms()override{return 5;}int getCurrentProgram()override{return program;}
- const String getProgramName(int i)override{return StringArray{"Electro Pulse","Riot Bass","Knarz","Rubber Bass","Circuit Fault"}[i];}
+ int getNumPrograms()override{return 6;}int getCurrentProgram()override{return program;}
+ const String getProgramName(int i)override{return StringArray{"Electro Pulse","Riot Bass","Knarz","Rubber Bass","Circuit Fault","Raw Circuit"}[i];}
  void changeProgramName(int,const String&)override{}
  void setCurrentProgram(int i)override{
-  if(i<0||i>=5)return;program=i;for(auto s:specs)set(s.id,s.def);
+  if(i<0||i>=6)return;program=i;for(auto s:specs)set(s.id,s.def);
   set("wave",i==0?3:0);set("wave2",i==3?1:0);set("mode",i==4?2:i==0?0:1);set("arp",i==0?1:0);set("octaves",0);set("sync",i==0?1:0);set("rate",2);
   set("cutoff", i==0?470:i==1?950:i==2?290:i==3?350:1200);set("res",i==2?.85f:i==3?.7f:.45f);set("drive",i==4?4.7f:i==1?3.5f:1.6f);set("sh",i==0?1.6f:i==4?2.3f:0);set("detune",i==1?-1200:9);
+  if(i==5){set("cutoff",720);set("res",.52f);set("drive",2.4f);set("mix",.48f);set("detune",-7);set("env",2.5f);set("sustain",.62f);set("decay",.23f);set("volume",.65f);}
  }
  void set(const char* id,float v){if(auto* p=state.getParameter(id))p->setValueNotifyingHost(p->convertTo0to1(v));}
  float get(const char* id){return state.getRawParameterValue(id)->load();}
- void prepareToPlay(double sr,int)override{synth.prepare(float(sr));}
+ void prepareToPlay(double sr,int)override{synth.prepare(float(sr));setLatencySamples(11);}
  void releaseResources()override{synth.panic();}
  bool isBusesLayoutSupported(const BusesLayout& l)const override{return l.getMainOutputChannelSet()==AudioChannelSet::mono()||l.getMainOutputChannelSet()==AudioChannelSet::stereo();}
  void processBlock(AudioBuffer<float>& buf,MidiBuffer& midi)override{
@@ -61,7 +62,7 @@ public:Editor(Processor& proc):AudioProcessorEditor(proc),p(proc),keyboard(p.key
   lf.setColour(Slider::rotarySliderFillColourId,Colour(0xffdb4d28));lf.setColour(Slider::rotarySliderOutlineColourId,Colour(0xffaeb3ae));lf.setColour(Slider::textBoxTextColourId,Colours::black);lf.setColour(ComboBox::backgroundColourId,Colour(0xffe6e8e5));lf.setColour(ComboBox::textColourId,Colours::black);setLookAndFeel(&lf);
   for(auto s:specs){if(String(s.id)=="x"||String(s.id)=="y"||String(s.id)=="pad")continue;auto* k=knobs.add(new Slider);k->setSliderStyle(String(s.id)=="ribbon"?Slider::LinearHorizontal:Slider::RotaryHorizontalVerticalDrag);k->setTextBoxStyle(Slider::TextBoxBelow,false,70,20);addAndMakeVisible(k);auto* l=labels.add(new Label({},String(s.id).toUpperCase()));l->setJustificationType(Justification::centred);l->setColour(Label::textColourId,Colours::black);addAndMakeVisible(l);sa.push_back(std::make_unique<AudioProcessorValueTreeState::SliderAttachment>(p.state,s.id,*k));}
   for(auto id:{"wave","wave2","mode","arp","octaves","sync","rate"}){auto* c=combos.add(new ComboBox);auto* choice=dynamic_cast<AudioParameterChoice*>(p.state.getParameter(id));c->addItemList(choice->choices,1);c->setTooltip(id);addAndMakeVisible(c);ca.push_back(std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment>(p.state,id,*c));}
-  for(int i=0;i<5;++i)presets.addItem(p.getProgramName(i),i+1);presets.setSelectedId(1,dontSendNotification);presets.onChange=[this]{p.setCurrentProgram(presets.getSelectedId()-1);};addAndMakeVisible(presets);addAndMakeVisible(keyboard);addAndMakeVisible(xy);addAndMakeVisible(pad);pad.onStateChange=[this]{p.set("pad",pad.isDown()?1.f:0.f);};setSize(860,520);
+  for(int i=0;i<p.getNumPrograms();++i)presets.addItem(p.getProgramName(i),i+1);presets.setSelectedId(p.getCurrentProgram()+1,dontSendNotification);presets.onChange=[this]{p.setCurrentProgram(presets.getSelectedId()-1);};addAndMakeVisible(presets);addAndMakeVisible(keyboard);addAndMakeVisible(xy);addAndMakeVisible(pad);pad.onStateChange=[this]{p.set("pad",pad.isDown()?1.f:0.f);};setSize(860,520);
  }
  ~Editor()override{setLookAndFeel(nullptr);}
  void paint(Graphics& g)override{g.fillAll(Colour(0xfff4f3ef));g.setColour(Colour(0xff1d2424));g.setFont(28);g.drawText("DVD / BASS",24,8,350,44,Justification::centredLeft);g.setFont(13);g.drawText("CIRCUIT LAB 001   /   MONOPHONIC RESEARCH INSTRUMENT",24,52,800,20,Justification::centredLeft);g.setColour(Colour(0xffdb4d28));g.fillRect(24,78,getWidth()-48,2);g.setColour(Colours::black);g.setFont(11);g.drawText("JOYSTICK   /   PWM + CUTOFF",670,226,180,18,Justification::centred);const char* names[]={"VCO 1","VCO 2","CIRCUIT","ARP","OCTAVE","S&H MODE","CLOCK"};for(int i=0;i<7;++i)g.drawText(names[i],24+i*116,90,108,16,Justification::centred);}

@@ -22,6 +22,61 @@ struct Osc {
   return (t<width?1.f:-1.f)+blep(t,d)-blep(q,d);
  }
 };
+// Implicit trapezoidal integration of a normalized nonlinear transistor ladder.
+// Newton solves all four capacitor states simultaneously, including feedback.
+struct Ladder {
+ std::array<float,4> z{}, derivative{};
+ float next(float input,float cutoff,float rate,float resonance,float mismatch){
+  const float h=std::tan(pi*clamp(cutoff/rate,0.00001f,.095f));
+  const float k=4.18f*clamp(resonance,0,1);
+  const auto old=z;
+  const std::array<float,4> scale{1.f,1.f+mismatch,1.f-mismatch*.7f,1.f+mismatch*.4f};
+  for(int iteration=0;iteration<5;++iteration){
+   float t[4],d[4],r[4],diag[4],lower[4]={};
+   for(int i=0;i<4;++i){t[i]=std::tanh(z[i]);d[i]=1-t[i]*t[i];}
+   float in=std::tanh(input-k*z[3]);
+   for(int i=0;i<4;++i){
+    float a=h*scale[i];
+    r[i]=old[i]+a*(derivative[i]+(i?t[i-1]:in)-t[i])-z[i];
+    diag[i]=1+a*d[i];
+    if(i)lower[i]=-a*d[i-1];
+   }
+   // Cyclic lower-bidiagonal Jacobian: delta_i = b_i + c_i*delta_3.
+   float b[4],c[4];
+   b[0]=r[0]/diag[0];c[0]=-h*scale[0]*k*(1-in*in)/diag[0];
+   for(int i=1;i<4;++i){b[i]=(r[i]-lower[i]*b[i-1])/diag[i];c[i]=-lower[i]*c[i-1]/diag[i];}
+   float last=b[3]/(1-c[3]), maxStep=0;
+   for(int i=0;i<4;++i){float delta=clamp(b[i]+c[i]*last,-.8f,.8f);z[i]+=delta;maxStep=std::max(maxStep,std::abs(delta));}
+   if(maxStep<1e-6f)break;
+  }
+  float prev=std::tanh(input-k*z[3]);
+  for(int i=0;i<4;++i){float t=std::tanh(z[i]);derivative[i]=prev-t;prev=t;}
+  return z[3];
+ }
+};
+// Windowed-sinc lowpass, evaluated only on output samples.
+struct Decimator {
+ static constexpr int N=95;
+ std::array<float,N> taps{},history{};int pos=0;
+ Decimator(){
+  float sum=0;
+  for(int i=0;i<N;++i){
+   int x=i-(N-1)/2;
+   float sinc=x?std::sin(2*pi*.105f*x)/(pi*x):.21f;
+   float window=.42f-.5f*std::cos(2*pi*i/(N-1))+.08f*std::cos(4*pi*i/(N-1));
+   taps[i]=sinc*window;sum+=taps[i];
+  }
+  for(auto& t:taps)t/=sum;
+ }
+ void push(float x){history[pos]=x;if(++pos==N)pos=0;}
+ float output()const{float y=0;int j=pos;for(int i=0;i<N;++i){y+=taps[i]*history[j];if(++j==N)j=0;}return y;}
+};
+inline float analogVco(float v,int shape,float colour){
+ // Continuous curvature at saw/pulse edges; intentionally no phase reset.
+ if(shape==0)return v+colour*(v*v-.33f)-.10f*colour*v*v*v;
+ if(shape==1)return v+colour*.12f*(v*v-1);
+ return v+colour*.10f*(v*v-.5f);
+}
 struct Params {
  float cutoff=620,res=.35f,drive=1.5f,mix=.4f,pwm=.46f,detune=7,env=2.2f,attack=.005f,decay=.18f,sustain=.45f,release=.12f,sh=0,swing=.12f,gate=.58f,volume=.58f,x=0,y=0,ribbon=0,pad=0;
  int wave=0,wave2=0,mode=0,arp=0,octaves=1,sync=0,rate=4;
@@ -30,7 +85,8 @@ struct Synth {
  Params p; float sr=48000,bpm=120,amp=0,fe=0,cut=620,heldRandom=0;
  std::array<bool,128> held{}; std::array<uint64_t,128> order{}; uint64_t serial=0; int note=-1; unsigned step=0; bool wasArp=false;
  bool on=false,attackStage=false; float phase=2,shPhase=1;
- Osc a,b; std::array<float,4> z{}; uint32_t rng=12345;
+ Osc a,b; Ladder ladder; Decimator decimator; float driftA=0,driftB=0,driftTargetA=0,driftTargetB=0,dc=0; unsigned driftClock=0; uint32_t rng=12345, analogRng=654321;
+ float analogRandom(){analogRng^=analogRng<<13;analogRng^=analogRng>>17;analogRng^=analogRng<<5;return float(analogRng>>8)/8388608.f-1;}
  float random(){rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;return float(rng>>8)/8388608.f-1;}
  void prepare(float s){*this=Synth{};sr=s;}
  void trigger(int n){note=n;on=true;attackStage=true;fe=1;if(p.sync==2){heldRandom=random();shPhase=0;}}
@@ -58,24 +114,38 @@ struct Synth {
   }
   shPhase+=inc;
   if(shPhase>=1){shPhase-=1;if(p.sync!=2)heldRandom=random();}
-  if(attackStage&&on){amp+=1/(std::max(.001f,p.attack)*sr);if(amp>=1){amp=1;attackStage=false;}}
+  if(attackStage&&on){amp+=(1.2f-amp)*(1-std::exp(-1.792f/(std::max(.001f,p.attack)*sr)));if(amp>=1){amp=1;attackStage=false;}}
   else {float target=on?p.sustain:0;float tau=on?p.decay:p.release;amp+=(target-amp)*(1-std::exp(-1/(sr*std::max(.001f,tau))));}
   fe*=std::exp(-1/(sr*std::max(.001f,p.decay)));
   float hz=440*std::exp2((note-69+p.ribbon*12)/12.f);
-  float drift=p.mode==0?0: .0015f*heldRandom;
+  // Slow independent VCO drift is separate from musical sample-and-hold.
+  if(++driftClock>=unsigned(sr*.04f)){driftClock=0;driftTargetA=analogRandom();driftTargetB=analogRandom();}
+  float driftSlew=1-std::exp(-1/(sr*.12f));
+  driftA+=driftSlew*(driftTargetA-driftA);driftB+=driftSlew*(driftTargetB-driftB);
+  float colour=p.mode==0?.14f:p.mode==1?.39f:.65f;
   float goal=clamp(p.cutoff*std::exp2(p.env*fe+p.sh*heldRandom+p.y*3),25.f,sr*.38f);
-  cut+=.015f*(goal-cut);
-  float g=1-std::exp(-2*pi*cut/(sr*4)), sum=0;
+  cut+=(1-std::exp(-1/(sr*.0014f)))*(goal-cut);
+  float rate=sr*4;
+  float freqA=hz*(p.wave==3?1:std::exp2((driftA*colour*8)/1200));
+  float freqB=hz*std::exp2((p.detune+driftB*colour*9)/1200);
   for(int j=0;j<4;++j){
    float w=clamp(p.pwm+p.x*.25f+heldRandom*(p.mode==2?.025f:0),.08f,.92f);
-   float v=a.next(hz*(p.wave==3?1:1+drift),sr*4,p.wave==3?1:p.wave,w);
-   float u=b.next(hz*std::exp2(p.detune/1200)*(1-drift),sr*4,p.wave2,w);
-   float input=std::tanh((v*(1-p.mix)+u*p.mix)*(p.drive+p.pad*3)*(p.mode==0?1:1.5f));
-   float prev=std::tanh(input-3.8f*p.res*z[3]);
-   for(auto& stage:z){float old=std::tanh(stage);stage+=g*(prev-old);prev=old;}
-   sum+=z[3];
+   float v=a.next(freqA,rate,p.wave==3?1:p.wave,w);
+   float u=b.next(freqB,rate,p.wave2,w);
+   if(p.wave!=3)v=analogVco(v,p.wave,colour);
+   u=analogVco(u,p.wave2,colour*.85f);
+   float mix=v*(1-p.mix)+u*p.mix;
+   // Biased mixer creates even harmonics and intermodulation before filtering.
+   float gain=(p.drive+p.pad*3)*(1+colour*.8f), bias=colour*.22f;
+   float input=1.35f*(std::tanh(gain*mix+bias)-std::tanh(bias));
+   float filtered=ladder.next(input,cut,rate,p.res,colour*.035f);
+   // Asymmetric VCA transfer; output is DC blocked after decimation.
+   float signal=filtered*amp*(.85f+.15f*amp);
+   decimator.push(std::tanh(signal*(2.3f+colour)+bias)-std::tanh(bias));
   }
-  return std::tanh(sum*.5f)*amp*p.volume;
+  float sample=decimator.output();
+  dc+=(1-std::exp(-2*pi*8/sr))*(sample-dc);
+  return clamp((sample-dc)*p.volume,-.98f,.98f);
  }
 };
 }
