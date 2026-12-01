@@ -16,13 +16,15 @@ public:
  Processor():AudioProcessor(BusesProperties().withOutput("Output",AudioChannelSet::stereo(),true)){setCurrentProgram(5);}
  const String getName()const override{return "DVD BASS";}
  bool acceptsMidi()const override{return true;}bool producesMidi()const override{return false;}bool isMidiEffect()const override{return false;}double getTailLengthSeconds()const override{return 3;}
- int getNumPrograms()override{return 7;}int getCurrentProgram()override{return program;}
- const String getProgramName(int i)override{return StringArray{"Electro Pulse","Riot Bass","Knarz","Rubber Bass","Circuit Fault","Raw Circuit","Electro Wire"}[i];}
+ int getNumPrograms()override{return 8;}int getCurrentProgram()override{return program;}
+ const String getProgramName(int i)override{return StringArray{"Electro Pulse","Riot Bass","Knarz","Rubber Bass","Circuit Fault","Raw Circuit","Electro Wire","Electro Square"}[i];}
  void changeProgramName(int,const String&)override{}
  void setCurrentProgram(int i)override{
-  if(i<0||i>=7)return;program=i;for(auto s:specs)set(s.id,s.def);
+  if(i<0||i>=8)return;program=i;for(auto s:specs)set(s.id,s.def);
   set("wave",i==0?3:0);set("wave2",i==3?1:0);set("mode",i==4?2:i==0?0:1);set("arp",i==0?1:0);set("octaves",0);set("sync",i==0?1:0);set("rate",2);
   set("cutoff", i==0?470:i==1?950:i==2?290:i==3?350:1200);set("res",i==2?.85f:i==3?.7f:.45f);set("drive",i==4?4.7f:i==1?3.5f:1.6f);set("sh",i==0?1.6f:i==4?2.3f:0);set("detune",i==1?-1200:9);
+  // Reference-fitted single stable 50% pulse. MIDI controls the groove; S&H colours held notes.
+  if(i==7){set("wave",3);set("mode",0);set("gain1",1);set("gain2",0);set("mix",0);set("pwm",.5f);set("cutoff",1550);set("res",.65f);set("drive",1.2f);set("env",0);set("attack",.001f);set("decay",.12f);set("sustain",1);set("release",.01f);set("sh",2);set("sync",1);set("rate",2);set("arp",0);set("volume",.75f);}
   if(i==6){set("wave",3);set("wave2",1);set("mode",1);set("cutoff",560);set("res",.67f);set("drive",1.25f);set("mix",.28f);set("detune",-1200);set("pwm",.35f);set("env",2.0f);set("decay",.135f);set("sustain",.55f);set("release",.065f);set("arp",1);set("sync",1);set("rate",2);set("sh",.85f);set("gate",.52f);set("swing",.06f);}
   if(i==5){set("cutoff",720);set("res",.52f);set("drive",2.4f);set("mix",.48f);set("detune",-7);set("env",2.5f);set("sustain",.62f);set("decay",.23f);set("volume",.65f);}
  }
