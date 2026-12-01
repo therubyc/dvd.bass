@@ -1,0 +1,13 @@
+# DVD / BASS — Circuit Lab 001
+A monophonic virtual-analog research instrument. Two oscillators, phase-stable DCO pulse with PWM, soft-clipping mixer, nonlinear four-pole ladder, envelopes, arpeggiator, tempo sample-and-hold, joystick, ribbon and punch pad. Five factory starting points.
+
+## Quickstart
+Clone this repository and install Git, CMake 3.22+ and a C++ compiler. JUCE 8.0.6 is fetched by CMake on first configure. Review JUCE licensing before distribution.
+- Mac Apple Silicon: install Xcode command line tools (`xcode-select --install`). Run `cmake --preset mac` then `cmake --build --preset mac -j 4` and `ctest --preset mac --output-on-failure`.
+- Windows x64: install Visual Studio 2022 with Desktop development with C++ and Windows SDK. From a developer terminal run `cmake --preset windows`, `cmake --build --preset windows --parallel 4`, `ctest --preset windows --output-on-failure`.
+- DSP only, no JUCE download: `cmake --preset core && cmake --build --preset core && ctest --preset core --output-on-failure`.
+
+Find the Standalone executable and VST3 (plus AU on macOS) under `build/<preset>/DVDBass_artefacts/Release/`. Open the standalone, choose an audio device if needed, click its keyboard or use MIDI. In a DAW install the appropriate bundle in the usual system or user plug-in folder and rescan. Local unsigned builds may need normal platform trust approval.
+
+Set oscillator 1 to DCO for stable pitch; PWM or joystick X changes width. Joystick Y opens the filter; ribbon bends by an octave; hold PUNCH for extra mixer drive. ARP UP walks held pitches and octaves; swing alternates step length; gate controls note length. FREE follows BPM, LOCK aligns S&H with host PPQ while playing, NOTE refreshes on note events. Standalone falls back to 120 BPM. Preset Riot Bass is a general aggressive rave bass, not a reconstruction of another instrument.
+See [DSP notes](docs/DSP.md) and [status / roadmap](docs/STATUS.md).

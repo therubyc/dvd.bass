@@ -1,0 +1,8 @@
+# Architecture and research notes
+MIDI + keyboard → monophonic last-note / ascending arp → oscillators → nonlinear mixer → four-pole ladder → VCA → output.
+PolyBLEP corrects the discontinuity locally at both pulse edges and the saw reset; sine is analytic. DCO is a drift-free phase accumulator, not a transistor-level DCO simulation. Pitch drift in IRON/FAULT is deliberately exaggerated only for VCOs. Trivial four-sample averaging is a limited decimator, not a high-rejection anti-aliasing filter.
+
+Normalized prototype ladder: u = tanh(mixer - 3.8 R z4), dz_i/dt = ω (tanh(z_(i-1)) - tanh(z_i)), with u replacing tanh(z0). Discrete stage z_i += g (previous - tanh(z_i)), g = 1 - exp(-2πfc/(4fs)); previous is the old saturated upstream state. Four substeps per output sample. Bounded tanh currents and cutoff clamp are intentional. This is a simplified explicit, delayed-feedback model, not an exact reproduction of either paper, not calibrated for resonance or self-oscillation. Amp uses linear attack and exponential decay/release; filter envelope is a decaying trigger.
+Original sources:
+- Antti Huovilainen, DAFx 2004, [Non-Linear Digital Implementation of the Moog Ladder Filter](https://dafx.de/paper-archive/details/UervgvkeeDC1a4sWDluM4Q): transistor-derived differential equations and Euler discretization. We adopt the nonlinear differential-stage concept, not its tuning corrections.
+- Stefano D’Angelo and Vesa Välimäki, IEEE TASLP 2014, [Part I](https://dangelo.audio/taslp-ladder-part1) and [Part II](https://dangelo.audio/taslp-ladder-part2): generalized ladder and explicit nonlinear delay-free loop. Our delayed loop does not implement their delay-free method; that is a candidate for the next research iteration.
