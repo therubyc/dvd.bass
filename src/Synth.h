@@ -28,7 +28,7 @@ struct Params {
 };
 struct Synth {
  Params p; float sr=48000,bpm=120,amp=0,fe=0,cut=620,heldRandom=0;
- std::array<bool,128> held{}; std::array<uint64_t,128> order{}; uint64_t serial=0,note=-1,step=0; bool wasArp=false;
+ std::array<bool,128> held{}; std::array<uint64_t,128> order{}; uint64_t serial=0; int note=-1; unsigned step=0; bool wasArp=false;
  bool on=false,attackStage=false; float phase=2,shPhase=1;
  Osc a,b; std::array<float,4> z{}; uint32_t rng=12345;
  float random(){rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;return float(rng>>8)/8388608.f-1;}

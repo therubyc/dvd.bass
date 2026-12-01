@@ -3,6 +3,7 @@
 #include <cstdlib>
 void require(bool v){if(!v)std::abort();}
 int main(){
+ {dvd::Synth s; require(s.note==-1);s.midi(60,true);s.midi(64,true);require(s.note==64);s.midi(64,false);require(s.note==60);s.midi(60,false);require(!s.on);}
  for(float rate:{44100.f,48000.f,96000.f})for(int mode=0;mode<3;++mode){
   dvd::Synth s;s.prepare(rate);s.p.mode=mode;s.p.res=1;s.p.drive=5;s.p.cutoff=16000;s.p.sh=4;s.p.wave=3;s.midi(36,true);
   double energy=0;for(int i=0;i<rate;++i){float x=s.next();require(std::isfinite(x)&&std::abs(x)<1);energy+=x*x;}require(energy>1);
