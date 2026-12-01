@@ -1,0 +1,2 @@
+# DVD / BASS
+C++17, JUCE 8.0.6, CMake. Preserve stable parameter IDs and real-time safety; no allocations/locks in custom sample DSP. All platforms use the same DSP core. Never commit build output, secrets or absolute paths. Run core tests and available plugin build on meaningful changes; record platform coverage in docs/STATUS.md. Do not copy proprietary implementations. Treat papers as research, distinguish approximations. Keep Git as source of truth; push only when authorized.
