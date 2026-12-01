@@ -1,5 +1,5 @@
 # DVD / BASS — Circuit Lab 001
-A monophonic virtual-analog research instrument. Two oscillators, phase-stable DCO pulse with PWM, soft-clipping mixer, nonlinear four-pole ladder, envelopes, arpeggiator, tempo sample-and-hold, joystick, ribbon and punch pad. Five factory starting points.
+A monophonic virtual-analog research instrument. Two oscillators, phase-stable DCO pulse with PWM, biased nonlinear mixer, implicit zero-delay nonlinear four-pole ladder, envelopes, arpeggiator, tempo sample-and-hold, joystick, ribbon and punch pad. Six factory starting points. **Raw Circuit** is the startup patch and uses the new analog-inspired core. The first five presets retain their IDs but sound different under the new engine.
 
 ## Quickstart
 Clone this repository and install Git, CMake 3.22+ and a C++ compiler. JUCE 8.0.6 is fetched by CMake on first configure. Review JUCE licensing before distribution.
