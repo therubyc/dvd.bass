@@ -93,6 +93,7 @@ struct Params {
  float gain1=1,gain2=1,tune1=0,oct1=0,oct2=0,glide=0,fm=0,shSlew=0,shSeed=12345;
  float filterAttack=0,filterDecay=0,filterSustain=0,filterRelease=0;
  float triMix=0,triTone=.5f,triDecay=.07f;
+ int modShape=0,modTarget=0;
  int ribbonScale=0,ribbonRoot=0,ribbonAction=0;
  int hardSync=0,fmRoute=0,glideMode=0,repeat=0,shRate=0;
  int wave=0,wave2=0,mode=0,arp=0,octaves=1,sync=0,rate=4;
@@ -117,7 +118,9 @@ struct Synth {
  }
  void clockHost(double ppq){
   int clock=p.shRate?1<<(p.shRate-1):p.rate;
-  int64_t index=int64_t(std::floor(ppq*clock));
+  const double clockPosition=ppq*clock;
+  int64_t index=int64_t(std::floor(clockPosition));
+  shPhase=float(clockPosition-std::floor(clockPosition));
   if(!hostStepReady||index!=hostStep){
    // Deterministic host-aligned repeat, even after seeking.
    if(p.repeat){unsigned len=1u<<(p.repeat+1);unsigned slot=unsigned((index%int64_t(len)+len)%len);rng=uint32_t(clamp(p.shSeed,1,65535));lastSeed=rng;lastRepeat=p.repeat;shIndex=0;for(unsigned i=0;i<=slot;++i)refreshSH();}
@@ -176,6 +179,15 @@ struct Synth {
   if(degrees==0||note<0)return 0;
   return float(scalePitch(note,degrees,p.ribbonScale,p.ribbonRoot)-note);
  }
+ float modulationAtPhase()const{
+  switch(p.modShape){
+   case 1:return std::sin(2*pi*shPhase);
+   case 2:return 1.f-4.f*std::abs(shPhase-.5f);
+   case 3:return 2.f*shPhase-1.f;
+   case 4:return shPhase<.5f?1.f:-1.f;
+   default:return heldRandom;
+  }
+ }
  float next(){
   int count=0;for(bool h:held)count+=h;
   float inc=bpm/60.f*p.rate/sr;
@@ -196,8 +208,9 @@ struct Synth {
    if(shPhase>=1){shPhase-=1;if(p.sync!=2)refreshSH();}
   }
   hostLocked=false;
-  if(p.shSlew<=0)shValue=heldRandom;
-  else shValue+=(1-std::exp(-1/(sr*std::max(.0001f,p.shSlew))))*(heldRandom-shValue);
+  const float modulation=modulationAtPhase();
+  if(p.shSlew<=0)shValue=modulation;
+  else shValue+=(1-std::exp(-1/(sr*std::max(.0001f,p.shSlew))))*(modulation-shValue);
   if(attackStage&&on){amp+=(1.2f-amp)*(1-std::exp(-1.792f/(std::max(.001f,p.attack)*sr)));if(amp>=1){amp=1;attackStage=false;}}
   else {float target=on?p.sustain:0;float tau=on?p.decay:p.release;amp+=(target-amp)*(1-std::exp(-1/(sr*std::max(.001f,tau))));}
   advanceFilterEnvelope();
@@ -220,7 +233,7 @@ struct Synth {
   modePure+=smooth*((p.mode==0?1.f:0.f)-modePure);
   modeFault+=smooth*((p.mode==2?1.f:0.f)-modeFault);
   float colour=.39f-.25f*modePure+.26f*modeFault;
-  float goal=clamp(p.cutoff*std::exp2(p.env*fe+p.sh*shValue+p.y*3),25.f,sr*.38f);
+  float goal=clamp(p.cutoff*std::exp2(p.env*fe+(p.modTarget==0?p.sh*shValue:0.f)+p.y*3),25.f,sr*.38f);
   cut+=(1-std::exp(-1/(sr*.0014f)))*(goal-cut);
   float rate=sr*4;
   float freqA=hz*std::exp2(p.oct1+p.tune1/1200)*(p.wave==3?1:std::exp2((driftA*colour*8)/1200));
@@ -231,8 +244,11 @@ struct Synth {
   const float triCutoff=clamp(hz*std::exp2(1.f+3.f*p.triTone),45.f,7000.f);
   const float triPole=1-std::exp(-2*pi*triCutoff/rate);
   triMeter=0;
+  const float modPWM=p.modTarget==1?p.sh*shValue*.075f:0.f;
+  const float modDrive=p.modTarget==2?p.sh*shValue*.625f:0.f;
+  const float driven=clamp(p.drive+modDrive,.5f,5.f)+p.pad*3;
   for(int j=0;j<4;++j){
-   float w=clamp(p.pwm+p.x*.25f+heldRandom*(p.mode==2?.025f:0),.08f,.92f);
+   float w=clamp(p.pwm+p.x*.25f+modPWM+heldRandom*(p.mode==2?.025f:0),.08f,.92f);
    float fa=freqA,fb=freqB;
    if(p.fmRoute==1&&p.fm>0)fb*=std::exp2(p.fm*lastA);
    if(p.fmRoute==2&&p.fm>0)fa*=std::exp2(p.fm*lastB);
@@ -247,13 +263,13 @@ struct Synth {
    u=analogVco(u,p.wave2,colour*.85f);
    float mix=v*(1-p.mix)*oscGainA+u*p.mix*oscGainB;
    // Biased mixer creates even harmonics and intermodulation before filtering.
-   float gain=(p.drive+p.pad*3)*(1+colour*.8f), bias=colour*.22f;
+   float gain=driven*(1+colour*.8f), bias=colour*.22f;
    // IRON is the original 0.2 sound. PURE deliberately has more headroom.
    float ironInput=1.35f*(std::tanh(gain*mix+bias)-std::tanh(bias));
-   float pureGain=.35f+.24f*(p.drive+p.pad*3);
+   float pureGain=.35f+.24f*driven;
    float pureInput=.9f*std::tanh(pureGain*mix);
    // FAULT models a biased, low-headroom stage plus slow supply sag.
-   float hot=(p.drive+p.pad*3)*2.1f*mix;
+   float hot=driven*2.1f*mix;
    rail+=(1-std::exp(-1/(rate*.018f)))*(std::min(1.f,std::abs(hot))-rail);
    float faultInput=1.12f*(std::tanh(hot+.62f)-std::tanh(.62f))*(1-.32f*rail);
    float input=ironInput*(1-modePure-modeFault)+pureInput*modePure+faultInput*modeFault;

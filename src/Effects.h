@@ -32,7 +32,7 @@ struct DelayBuffer {
 struct EffectControls {
  float echoX=.45f,echoY=0,chorusX=.35f,chorusY=0,spaceX=.45f,spaceY=0;
  bool diffuse=false;
- float echoHighpass=105.f,echoLowpass=20000.f;
+ float echoHighpass=105.f,echoLowpass=20000.f,echoBandShift=0;
 };
 
 struct Effects {
@@ -74,8 +74,9 @@ struct Effects {
   const float targetDelay=rate*beat*(.125f+.875f*p.echoX);
   echoTime+=pole(4)*(targetDelay-echoTime);
   const float delayed=echo.read(echoTime+rate*.0025f*lfo);
-  echoHighpass+=smoothing*(clamp(p.echoHighpass,20.f,10000.f)-echoHighpass);
-  const float highCut=clamp(p.echoLowpass,25.f,20000.f);
+  const float bandRatio=std::exp2(clamp(p.echoBandShift,-3.f,3.f));
+  echoHighpass+=smoothing*(clamp(p.echoHighpass*bandRatio,20.f,10000.f)-echoHighpass);
+  const float highCut=clamp(p.echoLowpass*bandRatio,25.f,20000.f);
   echoLowpass+=smoothing*(highCut-echoLowpass);
   const float clockBandwidth=clamp(4200.f*rate/std::max(1.f,4*echoTime),650.f,6500.f);
   echoBandwidth=std::min(echoLowpass,clockBandwidth);
@@ -132,9 +133,9 @@ struct NoteEcho {
  int anchor=-1,direction=1,remaining=0,gateSamples=0;
  int64_t until=0;
  bool latched=false,active=false;
- float level=0;
+ float level=0,bandStep=0;
  void prepare(float rate){*this=NoteEcho{};voice.prepare(rate);}
- void cancel(){remaining=0;gateSamples=0;active=false;voice.panic();voice.amp=0;}
+ void cancel(){remaining=0;gateSamples=0;active=false;bandStep=0;voice.panic();voice.amp=0;}
  void updatePatch(const Params& patch,float bpm){
   voice.p=patch;
   voice.p.arp=0;
@@ -157,6 +158,7 @@ struct NoteEcho {
    anchor=source.note;
    direction=gesture>0?1:-1;
    remaining=3;
+   bandStep=0;
    const double beatsToGrid=hostClock?1.0-(ppq*grid-std::floor(ppq*grid)):1.0;
    until=std::max<int64_t>(1,int64_t(std::llround(interval*beatsToGrid)));
   }
@@ -167,6 +169,7 @@ struct NoteEcho {
    const int pitch=Synth::scalePitch(anchor,direction*repeat,scale,source.p.ribbonRoot);
    if(pitch>=0&&pitch<128){
     voice.trigger(pitch);
+    bandStep=float(pitch-anchor)/12.f;
     level=.44f*std::pow(.63f,float(repeat-1));
     active=true;
     gateSamples=std::max(1,int(interval*.42f));
@@ -174,9 +177,9 @@ struct NoteEcho {
    --remaining;
    until=std::max<int64_t>(1,int64_t(std::llround(interval)));
   }
-  if(!active)return 0;
+  if(!active){if(remaining==0)bandStep=0;return 0;}
   const float sample=voice.next()*level;
-  if(!voice.on&&voice.amp<.0001f)active=false;
+  if(!voice.on&&voice.amp<.0001f){active=false;if(remaining==0)bandStep=0;}
   return sample;
  }
 };

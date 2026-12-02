@@ -27,3 +27,14 @@ Im Plugin öffnet **FX / PLAY** vier XY-Flächen. Ziehen verändert beide Achsen
 Drag the left edge for the low cut and the right edge for the high cut. Drag inside the band to move both edges together on a logarithmic frequency scale. The displayed curve includes the clock-dependent bandwidth limit. Both stereo taps use the selected filters, and the filtered main tap feeds back into the delay. The dry output stays outside the band filter. Both cutoffs are stored with the patch and can be automated.
 
 PURE uses smoothed post-circuit gain to reduce the level gap at low and medium Drive. Its existing mixer drive still increases level as Drive rises, and the extra correction tapers toward the top of the control range.
+
+
+## Play modulation and record the echo band
+
+Choose **SHAPE** and **DESTINATION** in the modulation panel. S&H, sine, triangle, ramp and square share the modulation clock, depth and slew. RATE can still link to the arp clock. LOCK follows transport and NOTE restarts the motion on a note.
+
+PUNCH can be momentary (**HOLD**) or latched (**TOGGLE**).
+
+With **NOTE ECHO** on the ribbon, **NOTE FOLLOW** in FX / PLAY controls how much each echo pitch moves both cutoffs. The graph shows the active response and the handles edit the underlying band. The **Spring Steps** preset has this routing enabled.
+
+In Live, arm Arrangement Automation and start Arrangement Record. Click **REC BAND** in the open plugin editor, switch back to SYNTH and play the ribbon in NOTE ECHO mode. The captured motion is exposed to the host as **Echo Band Motion**. Click REC BAND again to finish the gesture, then select **PLAYBACK** in the band mode menu to replay that lane. LIVE derives the movement from the note repeats, and PLAYBACK uses the automation lane. The editor sends changes from a message-thread timer, with timing subject to the host and the audio buffer size. Keep the editor open while recording. The DAW controls where automation is written.

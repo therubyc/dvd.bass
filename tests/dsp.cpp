@@ -106,5 +106,20 @@ int main(){
   }
   require(level[1]>level[0]*2);
  }
+ {dvd::Synth synth;synth.p.modShape=1;synth.p.sync=1;synth.p.shRate=3;
+  synth.clockHost(.0625);require(std::abs(synth.modulationAtPhase()-1)<.0001f);
+  synth.p.modShape=2;synth.clockHost(.125);require(std::abs(synth.modulationAtPhase()-1)<.0001f);
+  synth.p.modShape=3;require(std::abs(synth.modulationAtPhase())<.0001f);
+  synth.p.modShape=4;require(synth.modulationAtPhase()==-1);}
+ {dvd::Synth source;source.prepare(48000);source.trigger(36);
+  dvd::NoteEcho echo;echo.prepare(48000);source.p.ribbonAction=1;source.p.ribbonScale=2;
+  source.p.ribbon=-.9f;echo.updatePatch(source.p,120);
+  for(int i=0;i<6000;++i)echo.next(source,0,false);
+  require(echo.bandStep<0);
+  echo.cancel();require(echo.bandStep==0);}
+ {dvd::Effects fx;fx.prepare(48000);dvd::EffectControls settings;
+  settings.echoHighpass=180;settings.echoLowpass=2400;settings.echoBandShift=1;
+  for(int i=0;i<12000;++i)fx.next(0,120,settings);
+  require(std::abs(fx.echoHighpass-360)<.1f&&std::abs(fx.echoLowpass-4800)<1);}
  std::cout<<"DSP stability, release, arp octave and panic passed\n";
 }
