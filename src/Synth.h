@@ -92,7 +92,8 @@ struct Params {
  float cutoff=620,res=.35f,drive=1.5f,mix=.4f,pwm=.46f,detune=7,env=2.2f,attack=.005f,decay=.18f,sustain=.45f,release=.12f,sh=0,swing=.12f,gate=.58f,volume=.58f,x=0,y=0,ribbon=0,pad=0;
  float gain1=1,gain2=1,tune1=0,oct1=0,oct2=0,glide=0,fm=0,shSlew=0,shSeed=12345;
  float filterAttack=0,filterDecay=0,filterSustain=0,filterRelease=0;
- int ribbonScale=0,ribbonRoot=0;
+ float triMix=0,triTone=.5f,triDecay=.07f;
+ int ribbonScale=0,ribbonRoot=0,ribbonAction=0;
  int hardSync=0,fmRoute=0,glideMode=0,repeat=0,shRate=0;
  int wave=0,wave2=0,mode=0,arp=0,octaves=1,sync=0,rate=4;
 };
@@ -101,6 +102,7 @@ struct Synth {
  std::array<bool,128> held{}; std::array<uint64_t,128> order{}; uint64_t serial=0; int note=-1; unsigned step=0; bool wasArp=false;
  bool filterAttacking=false;
  float ribbonPosition=0,pureMakeup=1;
+ float triEnvelope=0,triLow=0,triWet=0,triMeter=0;
  bool on=false,attackStage=false,pitchReady=false; float phase=2,shPhase=1,currentPitch=0,shValue=0,lastA=0,lastB=0; unsigned shIndex=0; uint32_t lastSeed=12345; int lastRepeat=0; int64_t hostStep=0; bool hostLocked=false,hostStepReady=false;
  Osc a,b; Ladder ladder; Decimator decimator; float oscGainA=1,oscGainB=1,modePure=0,modeFault=0,rail=0; bool circuitInitialized=false; float driftA=0,driftB=0,driftTargetA=0,driftTargetB=0,dc=0; unsigned driftClock=0; uint32_t rng=12345, analogRng=654321;
  float analogRandom(){analogRng^=analogRng<<13;analogRng^=analogRng>>17;analogRng^=analogRng<<5;return float(analogRng>>8)/8388608.f-1;}
@@ -130,6 +132,7 @@ struct Synth {
   note=n;on=true;
   if(!(p.glideMode==1&&overlap)){
    attackStage=true;
+   triEnvelope=1;
    filterAttacking=p.filterAttack>0;
    if(!filterAttacking)fe=1;
   }
@@ -156,18 +159,22 @@ struct Synth {
   float coefficient=std::exp(-1/(sr*std::max(.001f,seconds)));
   fe=target+(fe-target)*coefficient;
  }
- float ribbonOffset() const{
-  if(p.ribbonScale==0)return 12*ribbonPosition;
+ static int scalePitch(int note,int degrees,int scale,int root){
   constexpr std::array<unsigned,3> scales{0b101010110101,0b010110101101,0b011010101101};
-  const int degrees=int(std::round(7*std::abs(ribbonPosition)));
-  if(degrees==0||note<0)return 0;
-  const unsigned mask=scales[std::clamp(p.ribbonScale,1,3)-1];
-  const int direction=ribbonPosition>0?1:-1;
+  const unsigned mask=scales[std::clamp(scale,1,3)-1];
+  const int direction=degrees>0?1:-1;
   int pitch=note;
-  for(int step=0;step<degrees;++step){
-   do{pitch+=direction;}while(!(mask&(1u<<((pitch-p.ribbonRoot+120)%12))));
+  for(int step=0;step<std::abs(degrees);++step){
+   do{pitch+=direction;}while(!(mask&(1u<<((pitch-root+120)%12))));
   }
-  return float(pitch-note);
+  return pitch;
+ }
+ float ribbonOffset() const{
+  if(p.ribbonAction==1)return 0;
+  if(p.ribbonScale==0)return 12*ribbonPosition;
+  const int degrees=int(std::round(7*ribbonPosition));
+  if(degrees==0||note<0)return 0;
+  return float(scalePitch(note,degrees,p.ribbonScale,p.ribbonRoot)-note);
  }
  float next(){
   int count=0;for(bool h:held)count+=h;
@@ -218,6 +225,12 @@ struct Synth {
   float rate=sr*4;
   float freqA=hz*std::exp2(p.oct1+p.tune1/1200)*(p.wave==3?1:std::exp2((driftA*colour*8)/1200));
   float freqB=hz*std::exp2(p.oct2+(p.detune+driftB*colour*9)/1200);
+  triWet+=smooth*(clamp(p.triMix,0,1)-triWet);
+  triEnvelope*=std::exp(-1/(sr*std::max(.005f,p.triDecay)));
+  const float triAmount=triWet*(.16f+.84f*triEnvelope);
+  const float triCutoff=clamp(hz*std::exp2(1.f+3.f*p.triTone),45.f,7000.f);
+  const float triPole=1-std::exp(-2*pi*triCutoff/rate);
+  triMeter=0;
   for(int j=0;j<4;++j){
    float w=clamp(p.pwm+p.x*.25f+heldRandom*(p.mode==2?.025f:0),.08f,.92f);
    float fa=freqA,fb=freqB;
@@ -250,7 +263,17 @@ struct Synth {
    float ironOut=std::tanh(signal*(2.3f+colour)+bias)-std::tanh(bias);
    float pureOut=1.35f*std::tanh(signal*1.35f);
    float faultOut=.82f*(std::tanh(signal*4.3f+.35f)-std::tanh(.35f));
-   decimator.push(ironOut*(1-modePure-modeFault)+pureOut*modePure+faultOut*modeFault);
+   const float dry=ironOut*(1-modePure-modeFault)+pureOut*modePure+faultOut*modeFault;
+   // Maintain a dry floor while the clipped branch is carved by subtracting its low-pass copy.
+   float out=dry;
+   if(triWet>.00001f){
+    const float clipped=clamp(dry*(2.5f+2.f*p.triTone),-1.f,1.f);
+    triLow+=triPole*(clipped-triLow);
+    const float shaped=.70f*clipped-.48f*triLow;
+    out=dry+triAmount*(shaped-.40f*dry);
+    triMeter+=std::abs(out-dry)*.25f;
+   }else triLow=0;
+   decimator.push(out);
   }
   float sample=decimator.output();
   dc+=(1-std::exp(-2*pi*8/sr))*(sample-dc);

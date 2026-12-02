@@ -1,31 +1,37 @@
 #include <juce_audio_utils/juce_audio_utils.h>
-#include "Synth.h"
+#include "Effects.h"
 #include <atomic>
 using namespace juce;
 struct Spec{const char* id;float lo,hi,def;};
 static constexpr Spec specs[]={
- {"cutoff",25,16000,620},{"res",0,1,.35f},{"drive",.5f,5,1.5f},{"mix",0,1,.4f},{"pwm",.08f,.92f,.46f},{"detune",-1200,1200,7},{"env",0,5,2.2f},{"attack",.001f,1,.005f},{"decay",.02f,2,.18f},{"sustain",0,1,.45f},{"release",.01f,2,.12f},{"sh",0,4,0},{"swing",0,.45f,.12f},{"gate",.1f,1,.58f},{"volume",0,1,.58f},{"x",-1,1,0},{"y",-1,1,0},{"ribbon",-1,1,0},{"pad",0,1,0},{"gain1",0,1.5f,1},{"gain2",0,1.5f,1},{"tune1",-1200,1200,0},{"glide",0,.5f,0},{"fm",0,2,0},{"shSlew",0,.25f,0},{"shSeed",1,65535,12345},{"filterAttack",0,2,0},{"filterDecay",0,3,0},{"filterSustain",0,1,0},{"filterRelease",0,3,0}};
+ {"cutoff",25,16000,620},{"res",0,1,.35f},{"drive",.5f,5,1.5f},{"mix",0,1,.4f},{"pwm",.08f,.92f,.46f},{"detune",-1200,1200,7},{"env",0,5,2.2f},{"attack",.001f,1,.005f},{"decay",.02f,2,.18f},{"sustain",0,1,.45f},{"release",.01f,2,.12f},{"sh",0,4,0},{"swing",0,.45f,.12f},{"gate",.1f,1,.58f},{"volume",0,1,.58f},{"x",-1,1,0},{"y",-1,1,0},{"ribbon",-1,1,0},{"pad",0,1,0},{"gain1",0,1.5f,1},{"gain2",0,1.5f,1},{"tune1",-1200,1200,0},{"glide",0,.5f,0},{"fm",0,2,0},{"shSlew",0,.25f,0},{"shSeed",1,65535,12345},{"filterAttack",0,2,0},{"filterDecay",0,3,0},{"filterSustain",0,1,0},{"filterRelease",0,3,0},{"triMix",0,1,0},{"triTone",0,1,.5f},{"triDecay",.005f,.3f,.07f},{"echoX",0,1,.45f},{"echoY",0,1,0},{"chorusX",0,1,.35f},{"chorusY",0,1,0},{"spaceX",0,1,.45f},{"spaceY",0,1,0}};
 static AudioProcessorValueTreeState::ParameterLayout layout(){
  AudioProcessorValueTreeState::ParameterLayout l;
  for(auto s:specs){NormalisableRange<float> r(s.lo,s.hi);if(String(s.id)=="shSeed")r.interval=1;if(String(s.id)=="cutoff")r.setSkewForCentre(620);l.add(std::make_unique<AudioParameterFloat>(ParameterID{s.id,1},s.id,r,s.def));}
  auto add=[&](const char* id,StringArray a,int d=0){l.add(std::make_unique<AudioParameterChoice>(ParameterID{id,1},id,a,d));};
  add("wave",{"SAW","PULSE","SINE","DCO"});add("wave2",{"SAW","PULSE","SINE"});add("mode",{"PURE","IRON","FAULT"});add("arp",{"OFF","UP"});add("octaves",{"1","2","3"});add("sync",{"FREE","LOCK","NOTE"});add("rate",{"1/4","1/8","1/16","1/32"},2);
  add("oct1",{"-2","-1","0","+1","+2"},2);add("oct2",{"-2","-1","0","+1","+2"},2);
- add("hardSync",{"OFF","1 > 2","2 > 1"});add("fmRoute",{"OFF","1 > 2","2 > 1"});add("glideMode",{"ALWAYS","LEGATO"});add("repeat",{"OFF","4","8","16","32"});add("shRate",{"LINK","1/4","1/8","1/16","1/32"});add("ribbonScale",{"BEND","MAJOR","MINOR","DORIAN"});add("ribbonRoot",{"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"});return l;
+ add("hardSync",{"OFF","1 > 2","2 > 1"});add("fmRoute",{"OFF","1 > 2","2 > 1"});add("glideMode",{"ALWAYS","LEGATO"});add("repeat",{"OFF","4","8","16","32"});add("shRate",{"LINK","1/4","1/8","1/16","1/32"});add("ribbonScale",{"BEND","MAJOR","MINOR","DORIAN"});add("ribbonRoot",{"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"});add("ribbonAction",{"PITCH","NOTE ECHO"});add("spaceType",{"SPRING","DIFFUSE"});return l;
 }
 class Processor final:public AudioProcessor{
 public:
- AudioProcessorValueTreeState state{*this,nullptr,"DVD",layout()};dvd::Synth synth;MidiKeyboardState keys;
+ AudioProcessorValueTreeState state{*this,nullptr,"DVD",layout()};dvd::Synth synth;
+ dvd::Effects effects;
+ dvd::NoteEcho noteEcho;
+ MidiKeyboardState keys;
+ std::atomic<bool> strikeRequested{false};
+ std::array<std::atomic<float>,4> fxActivity;
+ std::atomic<float> liveNoteEcho{0};
  std::array<std::atomic<float>,256> scope{};std::atomic<unsigned> scopePos{0};std::atomic<float> liveCut{620},liveMod{0};unsigned scopeClock=0;
- Processor():AudioProcessor(BusesProperties().withOutput("Output",AudioChannelSet::stereo(),true)){for(auto& x:scope)x.store(0,std::memory_order_relaxed);setCurrentProgram(5);}
+ Processor():AudioProcessor(BusesProperties().withOutput("Output",AudioChannelSet::stereo(),true)){for(auto& x:scope)x.store(0,std::memory_order_relaxed);for(auto& x:fxActivity)x.store(0,std::memory_order_relaxed);setCurrentProgram(5);}
  const String getName()const override{return JucePlugin_Name;}
- bool acceptsMidi()const override{return true;}bool producesMidi()const override{return false;}bool isMidiEffect()const override{return false;}double getTailLengthSeconds()const override{return 3;}
- int getNumPrograms()override{return 12;}int getCurrentProgram()override{return program;}
- const String getProgramName(int i)override{return StringArray{"Electro Pulse","Riot Bass","Knarz","Rubber Bass","Circuit Fault","Raw Circuit","Electro Wire","Electro Square","Sync Stab","Glide Circuit","Clockwork","FM Grit"}[i];}
+ bool acceptsMidi()const override{return true;}bool producesMidi()const override{return false;}bool isMidiEffect()const override{return false;}double getTailLengthSeconds()const override{return 18;}
+ int getNumPrograms()override{return 14;}int getCurrentProgram()override{return program;}
+ const String getProgramName(int i)override{return StringArray{"Electro Pulse","Riot Bass","Knarz","Rubber Bass","Circuit Fault","Raw Circuit","Electro Wire","Electro Square","Sync Stab","Glide Circuit","Clockwork","FM Grit","House Tri-Saw","Spring Steps"}[i];}
  void changeProgramName(int,const String&)override{}
  void setCurrentProgram(int i)override{
-  if(i<0||i>=12)return;program=i;for(auto s:specs)set(s.id,s.def);
-  set("wave",i==0?3:0);set("wave2",i==3?1:0);set("mode",i==4?2:i==0?0:1);set("arp",i==0?1:0);set("octaves",0);set("sync",i==0?1:0);set("rate",2);set("oct1",2);set("oct2",2);set("hardSync",0);set("fmRoute",0);set("glideMode",0);set("repeat",0);set("shRate",0);set("ribbonScale",0);set("ribbonRoot",0);
+  if(i<0||i>=14)return;program=i;for(auto s:specs)set(s.id,s.def);
+  set("wave",i==0?3:0);set("wave2",i==3?1:0);set("mode",i==4?2:i==0?0:1);set("arp",i==0?1:0);set("octaves",0);set("sync",i==0?1:0);set("rate",2);set("oct1",2);set("oct2",2);set("hardSync",0);set("fmRoute",0);set("glideMode",0);set("repeat",0);set("shRate",0);set("ribbonScale",0);set("ribbonRoot",0);set("ribbonAction",0);set("spaceType",0);
   set("cutoff", i==0?470:i==1?950:i==2?290:i==3?350:1200);set("res",i==2?.85f:i==3?.7f:.45f);set("drive",i==4?4.7f:i==1?3.5f:1.6f);set("sh",i==0?1.6f:i==4?2.3f:0);set("detune",i==1?-1200:9);
   // Reference-fitted single stable 50% pulse. MIDI controls the groove; S&H colours held notes.
   if(i==7){set("wave",3);set("mode",0);set("gain1",1);set("gain2",0);set("mix",0);set("pwm",.5f);set("cutoff",1550);set("res",.65f);set("drive",1.2f);set("env",0);set("attack",.001f);set("decay",.12f);set("sustain",1);set("release",.01f);set("sh",2);set("sync",1);set("rate",2);set("arp",0);set("volume",.75f);}
@@ -34,33 +40,73 @@ public:
   if(i==9){set("glide",.12f);set("glideMode",1);set("wave",1);set("pwm",.37f);set("oct2",1);set("mix",.28f);set("cutoff",430);set("res",.58f);set("sustain",.78f);}
   if(i==10){set("wave",3);set("gain2",0);set("mix",0);set("mode",0);set("pwm",.5f);set("cutoff",1250);set("res",.68f);set("drive",1.2f);set("env",0);set("sustain",1);set("sh",2.1f);set("sync",1);set("repeat",3);set("shRate",3);set("shSlew",.005f);set("arp",1);set("gate",.8f);}
   if(i==11){set("fmRoute",2);set("fm",.42f);set("wave2",2);set("oct2",3);set("mix",.12f);set("cutoff",1300);set("mode",2);set("res",.32f);set("drive",1.5f);set("env",1.3f);}
+  if(i==12){set("wave",2);set("mix",.18f);set("oct2",1);set("cutoff",610);set("env",1.3f);set("triMix",.64f);set("triTone",.45f);set("triDecay",.063f);set("drive",1.6f);set("sustain",.66f);set("volume",.56f);}
+  if(i==13){set("wave",3);set("pwm",.44f);set("cutoff",740);set("ribbonScale",3);set("ribbonAction",1);set("spaceY",.38f);set("spaceX",.57f);set("echoY",.24f);set("chorusY",.20f);set("release",.085f);}
   if(i==5){set("cutoff",720);set("res",.52f);set("drive",2.4f);set("mix",.48f);set("detune",-7);set("env",2.5f);set("sustain",.62f);set("decay",.23f);set("volume",.65f);}
  }
  void set(const char* id,float v){if(auto* p=state.getParameter(id))p->setValueNotifyingHost(p->convertTo0to1(v));}
  float get(const char* id){return state.getRawParameterValue(id)->load();}
  int choice(const char* id){auto* c=dynamic_cast<AudioParameterChoice*>(state.getParameter(id));return c?c->getIndex():0;}
- void prepareToPlay(double sr,int)override{synth.prepare(float(sr));setLatencySamples(11);}
- void releaseResources()override{synth.panic();}
+ void prepareToPlay(double sr,int)override{synth.prepare(float(sr));effects.prepare(float(sr));noteEcho.prepare(float(sr));setLatencySamples(11);}
+ void releaseResources()override{synth.panic();noteEcho.cancel();}
  bool isBusesLayoutSupported(const BusesLayout& l)const override{return l.getMainOutputChannelSet()==AudioChannelSet::mono()||l.getMainOutputChannelSet()==AudioChannelSet::stereo();}
  void processBlock(AudioBuffer<float>& buf,MidiBuffer& midi)override{
   ScopedNoDenormals no;buf.clear();keys.processNextMidiBuffer(midi,0,buf.getNumSamples(),true);auto& p=synth.p;
 #define P(id) p.id=get(#id)
-  P(cutoff);P(res);P(drive);P(mix);P(pwm);P(detune);P(env);P(attack);P(decay);P(sustain);P(release);P(sh);P(swing);P(gate);P(volume);P(x);P(y);P(ribbon);P(pad);P(gain1);P(gain2);P(tune1);P(glide);P(fm);P(shSlew);P(shSeed);P(filterAttack);P(filterDecay);P(filterSustain);P(filterRelease);
+  P(cutoff);P(res);P(drive);P(mix);P(pwm);P(detune);P(env);P(attack);P(decay);P(sustain);P(release);P(sh);P(swing);P(gate);P(volume);P(x);P(y);P(ribbon);P(pad);P(gain1);P(gain2);P(tune1);P(glide);P(fm);P(shSlew);P(shSeed);P(filterAttack);P(filterDecay);P(filterSustain);P(filterRelease);P(triMix);P(triTone);P(triDecay);p.ribbonAction=choice("ribbonAction");
   p.wave=choice("wave");p.wave2=choice("wave2");p.mode=choice("mode");p.arp=choice("arp");p.sync=choice("sync");p.oct1=choice("oct1")-2;p.oct2=choice("oct2")-2;p.hardSync=choice("hardSync");p.fmRoute=choice("fmRoute");p.glideMode=choice("glideMode");p.repeat=choice("repeat");p.shRate=choice("shRate");p.ribbonScale=choice("ribbonScale");p.ribbonRoot=choice("ribbonRoot");
 #undef P
   p.octaves=1+choice("octaves");p.rate=1<<choice("rate");
-  bool lockClock=false;double startPpq=0;
+  const dvd::EffectControls fx{get("echoX"),get("echoY"),get("chorusX"),get("chorusY"),get("spaceX"),get("spaceY"),choice("spaceType")==1};
+  bool hostClock=false;
+  double startPpq=0;
   if(auto* ph=getPlayHead())if(auto pos=ph->getPosition()){
    if(auto b=pos->getBpm())synth.bpm=float(jlimit(20.,400.,*b));
-   if(p.sync==1&&pos->getIsPlaying())if(auto ppq=pos->getPpqPosition()){startPpq=*ppq;lockClock=true;}
+   if(pos->getIsPlaying())if(auto ppq=pos->getPpqPosition()){startPpq=*ppq;hostClock=true;}
   }
-  auto it=midi.begin();for(int i=0;i<buf.getNumSamples();++i){while(it!=midi.end()&&(*it).samplePosition<=i){auto m=(*it).getMessage();if(m.isNoteOn())synth.midi(m.getNoteNumber(),true);else if(m.isNoteOff())synth.midi(m.getNoteNumber(),false);else if(m.isAllNotesOff()||m.isAllSoundOff())synth.panic();++it;}if(lockClock)synth.clockHost(startPpq+i*double(synth.bpm)/(60*synth.sr));float v=synth.next();if(++scopeClock>=4){scopeClock=0;unsigned n=scopePos.load(std::memory_order_relaxed);scope[n%scope.size()].store(v,std::memory_order_relaxed);scopePos.store(n+1,std::memory_order_release);}for(int c=0;c<buf.getNumChannels();++c)buf.setSample(c,i,v);}
+  if(previousHostClock&&!hostClock)noteEcho.cancel();
+  previousHostClock=hostClock;
+  noteEcho.updatePatch(p,synth.bpm);
+  auto event=midi.begin();
+  const double ppqPerSample=double(synth.bpm)/(60*synth.sr);
+  bool strike=buf.getNumSamples()>0&&strikeRequested.exchange(false,std::memory_order_relaxed);
+  std::array<float,4> peaks{};
+  float echoPeak=0;
+  for(int i=0;i<buf.getNumSamples();++i){
+   while(event!=midi.end()&&(*event).samplePosition<=i){
+    const auto m=(*event).getMessage();
+    if(m.isNoteOn())synth.midi(m.getNoteNumber(),true);
+    else if(m.isNoteOff())synth.midi(m.getNoteNumber(),false);
+    else if(m.isAllNotesOff()||m.isAllSoundOff()){synth.panic();noteEcho.cancel();}
+    ++event;
+   }
+   const double ppq=startPpq+i*ppqPerSample;
+   if(hostClock&&p.sync==1)synth.clockHost(ppq);
+   const float dry=synth.next();
+   const float notes=noteEcho.next(synth,ppq,hostClock);
+   const auto stereo=effects.next(dvd::clamp(dry+notes,-.98f,.98f),synth.bpm,fx,strike&&i==0);
+   peaks[0]=std::max(peaks[0],synth.triMeter);
+   for(std::size_t k=0;k<effects.activity.size();++k)peaks[k+1]=std::max(peaks[k+1],effects.activity[k]);
+   echoPeak=std::max(echoPeak,std::abs(notes));
+   const float mid=.5f*(stereo[0]+stereo[1]);
+   if(++scopeClock>=4){
+    scopeClock=0;
+    const unsigned n=scopePos.load(std::memory_order_relaxed);
+    scope[n%scope.size()].store(mid,std::memory_order_relaxed);
+    scopePos.store(n+1,std::memory_order_release);
+   }
+   buf.setSample(0,i,buf.getNumChannels()==1?mid:stereo[0]);
+   if(buf.getNumChannels()>1)buf.setSample(1,i,stereo[1]);
+  }
+  for(std::size_t k=0;k<peaks.size();++k)
+   fxActivity[k].store(std::max(peaks[k],fxActivity[k].load(std::memory_order_relaxed)*.88f),std::memory_order_relaxed);
+  liveNoteEcho.store(std::max(echoPeak,liveNoteEcho.load(std::memory_order_relaxed)*.88f),std::memory_order_relaxed);
   liveCut.store(synth.cut,std::memory_order_relaxed);liveMod.store(synth.shValue,std::memory_order_relaxed);
  }
  bool hasEditor()const override{return true;}AudioProcessorEditor* createEditor()override;
  void getStateInformation(MemoryBlock& b)override{auto snapshot=state.copyState();for(auto child:snapshot)if(child.getProperty("id").toString()=="ribbon")child.setProperty("value",0.f,nullptr);auto xml=snapshot.createXml();copyXmlToBinary(*xml,b);}
  void setStateInformation(const void* d,int n)override{if(auto xml=getXmlFromBinary(d,n))if(xml->hasTagName(state.state.getType())){auto snapshot=ValueTree::fromXml(*xml);for(auto child:snapshot)if(child.getProperty("id").toString()=="ribbon")child.setProperty("value",0.f,nullptr);state.replaceState(snapshot);}}
-private:int program=0;
+private:int program=0;bool previousHostClock=false;
 };
 class XY final:public Component{
  Processor& p;
@@ -68,6 +114,94 @@ public:XY(Processor& x):p(x){}
  void paint(Graphics& g)override{g.fillAll(Colour(0xffe6e8e5));g.setColour(Colours::darkgrey);auto b=getLocalBounds().reduced(8);g.drawRect(b);g.drawLine(float(b.getCentreX()),float(b.getY()),float(b.getCentreX()),float(b.getBottom()));g.drawLine(float(b.getX()),float(b.getCentreY()),float(b.getRight()),float(b.getCentreY()));g.setColour(Colour(0xffdb4d28));g.fillEllipse(b.getCentreX()+p.get("x")*b.getWidth()*.5f-6,b.getCentreY()-p.get("y")*b.getHeight()*.5f-6,12,12);}
  void mouseDown(const MouseEvent& e)override{mouseDrag(e);}void mouseDrag(const MouseEvent& e)override{p.set("x",jlimit(-1.f,1.f,2.f*e.position.x/getWidth()-1));p.set("y",jlimit(-1.f,1.f,1-2.f*e.position.y/getHeight()));repaint();}
 };
+class EffectPad final:public Component,private Timer{
+ Processor& processor;
+ const char* xId;
+ const char* yId;
+ String title,xAxis,yAxis;
+ Colour accent;
+ int slot;
+ bool gesturing=false;
+ float trail=0;
+ void update(const MouseEvent& e){
+  const auto grid=getLocalBounds().toFloat().reduced(12).withTrimmedTop(32).withTrimmedBottom(36);
+  processor.set(xId,jlimit(0.f,1.f,(e.position.x-grid.getX())/grid.getWidth()));
+  processor.set(yId,jlimit(0.f,1.f,(grid.getBottom()-e.position.y)/grid.getHeight()));
+  repaint();
+ }
+public:
+ EffectPad(Processor& p,const char* x,const char* y,String name,String horizontal,String vertical,Colour c,int channel)
+  :processor(p),xId(x),yId(y),title(name),xAxis(horizontal),yAxis(vertical),accent(c),slot(channel){
+  setTitle(title);
+ }
+ ~EffectPad()override{endGesture();}
+ void visibilityChanged()override{if(isShowing())startTimerHz(30);else stopTimer();}
+ void timerCallback()override{
+  trail=std::max(trail*.84f,jlimit(0.f,1.f,processor.fxActivity[slot].load(std::memory_order_relaxed)*4.f));
+  repaint();
+ }
+ void endGesture(){
+  if(!gesturing)return;
+  gesturing=false;
+  processor.state.getParameter(xId)->endChangeGesture();
+  processor.state.getParameter(yId)->endChangeGesture();
+ }
+ void mouseDown(const MouseEvent& e)override{
+  if(e.mods.isPopupMenu())return;
+  gesturing=true;
+  processor.state.getParameter(xId)->beginChangeGesture();
+  processor.state.getParameter(yId)->beginChangeGesture();
+  update(e);
+ }
+ void mouseDrag(const MouseEvent& e)override{if(gesturing)update(e);}
+ void mouseUp(const MouseEvent&)override{endGesture();}
+ void mouseDoubleClick(const MouseEvent& e)override{
+  if(e.mods.isPopupMenu())return;
+  const bool wasDragging=gesturing;
+  endGesture();
+  auto* wet=processor.state.getParameter(yId);
+  wet->beginChangeGesture();processor.set(yId,0);wet->endChangeGesture();
+  if(wasDragging)repaint();
+ }
+ void paint(Graphics& g)override{
+  const auto shell=getLocalBounds().toFloat().reduced(1);
+  g.setColour(Colour(0xff171b18));g.fillRoundedRectangle(shell,7);
+  g.setColour(accent);g.setFont(18.f);
+  g.drawText(title,12,7,getWidth()-24,27,Justification::centredLeft);
+  const auto grid=getLocalBounds().toFloat().reduced(12).withTrimmedTop(32).withTrimmedBottom(36);
+  const float x=processor.get(xId),y=processor.get(yId);
+  g.setColour(Colour(0xff39433b));
+  for(int i=0;i<=6;++i)g.drawVerticalLine(int(grid.getX()+grid.getWidth()*i/6),grid.getY(),grid.getBottom());
+  for(int i=0;i<=4;++i)g.drawHorizontalLine(int(grid.getY()+grid.getHeight()*i/4),grid.getX(),grid.getRight());
+  const float px=grid.getX()+x*grid.getWidth(),py=grid.getBottom()-y*grid.getHeight();
+  {
+   Graphics::ScopedSaveState saved(g);
+   g.reduceClipRegion(grid.toNearestInt());
+   Path response;
+   for(int i=0;i<120;++i){
+    const float t=float(i)/119.f;
+    float wave=0;
+    if(slot==0){const float saw=2.f*std::fmod(t*3.f,1.f)-1.f;wave=std::tanh(saw*(2.f+5.f*y))-.45f*saw;}
+    if(slot==1)wave=std::sin(t*(15.f+36.f*x))*std::exp(-t*(6.f-4.f*y));
+    if(slot==2)wave=.65f*std::sin(t*(14.f+14.f*x))+.30f*std::sin(t*(17.f+19.f*x)+y*3.f);
+    if(slot==3)wave=std::sin(t*(52.f+88.f*x)+t*t*62.f)*std::exp(-t*(3.4f-y*2.7f));
+    const float yy=grid.getCentreY()-wave*grid.getHeight()*(.09f+.25f*trail);
+    if(i==0)response.startNewSubPath(grid.getX(),yy);
+    else response.lineTo(grid.getX()+t*grid.getWidth(),yy);
+   }
+   g.setColour(accent.withAlpha(.25f+.57f*trail));g.strokePath(response,PathStrokeType(1.7f));
+   for(int ring=1;ring<=4;++ring){
+    const float radius=8.f+ring*(5.f+trail*13.f);
+    g.setColour(accent.withAlpha(.12f+trail*.22f));
+    g.drawEllipse(px-radius,py-radius,2*radius,2*radius,1.4f);
+   }
+  }
+  g.setColour(accent);g.fillEllipse(px-4,py-4,8,8);
+  g.setColour(Colour(0xffe6eadb));g.setFont(12.f);
+  g.drawText(xAxis+" "+String(x*100,0)+"%   /   "+yAxis+" "+String(y*100,0)+"%",12,getHeight()-34,getWidth()-24,22,Justification::centredLeft);
+ }
+};
+
 class SignalField final:public Component,private Timer{
  Processor& p;
 public:
@@ -80,6 +214,9 @@ public:
   unsigned n=p.scopePos.load(std::memory_order_acquire);Path trace;for(unsigned i=0;i<256;++i){float y=p.scope[(n+i)%256].load(std::memory_order_relaxed);float x=r.getX()+r.getWidth()*i/255.f;float py=r.getCentreY()-y*r.getHeight()*.47f;if(i==0)trace.startNewSubPath(x,py);else trace.lineTo(x,py);}
   g.setColour(Colour(0xffd5ecab));g.strokePath(trace,PathStrokeType(1.7f));
   g.setColour(Colour(0xffdb4d28));float m=p.liveMod.load();g.fillRect(r.getCentreX()+std::min(0.f,m)*r.getWidth()*.5f,r.getBottom()+8,std::abs(m)*r.getWidth()*.5f,4.f);
+  const float noteGlow=jlimit(0.f,1.f,p.liveNoteEcho.load(std::memory_order_relaxed)*6.f);
+  g.setColour(Colour(0xfff7ab73).withAlpha(.25f+.75f*noteGlow));
+  g.drawText("NOTE ECHO",getWidth()-100,5,90,22,Justification::centredRight);
   g.setColour(Colour(0xffb7c4a5));g.setFont(12.f);g.drawText("CUTOFF "+String(p.liveCut.load(),0)+" Hz   S&H "+String(m,2),8,getHeight()-20,getWidth()-16,17,Justification::centredLeft);
  }
 };
@@ -87,15 +224,23 @@ class Editor final:public AudioProcessorEditor{
  Processor& p;LookAndFeel_V4 lf;OwnedArray<Slider> knobs;OwnedArray<Label> labels;OwnedArray<ComboBox> combos;StringArray knobIds,comboIds;
  std::vector<std::unique_ptr<AudioProcessorValueTreeState::SliderAttachment>> sa;
  std::vector<std::unique_ptr<AudioProcessorValueTreeState::ComboBoxAttachment>> ca;
- MidiKeyboardComponent keyboard;XY xy;SignalField field;ComboBox presets;TextButton pad{"PUNCH"};
+ MidiKeyboardComponent keyboard;XY xy;SignalField field;ComboBox presets;
+ TextButton pad{"PUNCH"},effectPage{"FX / PLAY"},strike{"STRIKE"};
+ Component rack;
+ EffectPad tri{p,"triTone","triMix","TRI-SAW","TONE","AMOUNT",Colour(0xffffa270),0};
+ EffectPad echo{p,"echoX","echoY","ECHO","TIME","REGEN",Colour(0xfff5d875),1};
+ EffectPad chorus{p,"chorusX","chorusY","CHORUS","MOTION","MIX",Colour(0xff9ad5b2),2};
+ EffectPad space{p,"spaceX","spaceY","SPACE","TENSION","MIX",Colour(0xffbba9fa),3};
+ bool showEffects=false;
 public:Editor(Processor& proc):AudioProcessorEditor(proc),p(proc),keyboard(p.keys,MidiKeyboardComponent::horizontalKeyboard),xy(p),field(p){
   lf.setColour(Slider::rotarySliderFillColourId,Colour(0xffdb4d28));lf.setColour(Slider::rotarySliderOutlineColourId,Colour(0xffaeb3ae));lf.setColour(Slider::textBoxTextColourId,Colour(0xff171b18));lf.setColour(Slider::textBoxBackgroundColourId,Colour(0xfffaf8ef));lf.setColour(Slider::textBoxOutlineColourId,Colour(0xff777b72));lf.setColour(Label::textColourId,Colour(0xff171b18));lf.setColour(Label::textWhenEditingColourId,Colour(0xff171b18));lf.setColour(TextEditor::textColourId,Colour(0xff171b18));lf.setColour(TextEditor::backgroundColourId,Colour(0xfffaf8ef));lf.setColour(ComboBox::backgroundColourId,Colour(0xffe6e8e5));lf.setColour(ComboBox::textColourId,Colours::black);setLookAndFeel(&lf);
-  for(auto s:specs){if(String(s.id)=="x"||String(s.id)=="y"||String(s.id)=="pad")continue;auto* k=knobs.add(new Slider);knobIds.add(s.id);k->setSliderStyle(String(s.id)=="cutoff"?Slider::RotaryHorizontalVerticalDrag:Slider::LinearHorizontal);k->setTextBoxStyle(Slider::TextBoxRight,false,68,20);
+  for(auto s:specs){const auto param=String(s.id);
+   if(param=="x"||param=="y"||param=="pad"||param=="triMix"||param=="triTone"||param.startsWith("echo")||param.startsWith("chorus")||param.startsWith("space"))continue;auto* k=knobs.add(new Slider);knobIds.add(s.id);k->setSliderStyle(String(s.id)=="cutoff"?Slider::RotaryHorizontalVerticalDrag:Slider::LinearHorizontal);k->setTextBoxStyle(Slider::TextBoxRight,false,68,20);
    auto id=String(s.id);
    if(id=="ribbon"){k->setTextBoxStyle(Slider::NoTextBox,true,0,0);k->onDragEnd=[k]{k->setValue(0,sendNotificationSync);};}
    else if(id=="detune"||id=="tune1") k->setTextValueSuffix(" ct");
    else if(id=="cutoff") k->setTextValueSuffix(" Hz");
-   else if(id=="attack"||id=="decay"||id=="release"||id=="glide"||id=="shSlew"||id.startsWith("filter")&&id!="filterSustain") k->setTextValueSuffix(" ms");
+   else if(id=="attack"||id=="decay"||id=="release"||id=="glide"||id=="shSlew"||id=="triDecay"||id.startsWith("filter")&&id!="filterSustain") k->setTextValueSuffix(" ms");
    else if(id=="pwm"||id=="sustain"||id=="filterSustain"||id=="mix"||id=="res"||id=="volume"||id=="gain1"||id=="gain2"||id=="swing"||id=="gate") k->setTextValueSuffix(" %");addAndMakeVisible(k);auto* l=labels.add(new Label({},String(s.id)=="gain1"?"VCO 1 GAIN":String(s.id)=="gain2"?"VCO 2 GAIN":id=="mix"?"VCO BLEND":id=="detune"?"VCO 2 TUNE":id=="tune1"?"VCO 1 TUNE":id=="filterAttack"?"ATTACK":id=="filterDecay"?"DECAY":id=="filterSustain"?"SUSTAIN":id=="filterRelease"?"RELEASE":id.toUpperCase()));l->setJustificationType(Justification::centred);l->setColour(Label::textColourId,Colours::black);addAndMakeVisible(l);sa.push_back(std::make_unique<AudioProcessorValueTreeState::SliderAttachment>(p.state,s.id,*k));
    // Attachments install parameter text conversion, so apply engineering units afterwards.
    const bool linked=id=="filterDecay"||id=="filterRelease";
@@ -110,8 +255,36 @@ public:Editor(Processor& proc):AudioProcessorEditor(proc),p(proc),keyboard(p.key
     k->updateText();
    }
   }
-  for(auto id:{"wave","wave2","mode","arp","octaves","sync","rate","oct1","oct2","hardSync","fmRoute","glideMode","repeat","shRate","ribbonScale","ribbonRoot"}){auto* c=combos.add(new ComboBox);comboIds.add(id);auto* choice=dynamic_cast<AudioParameterChoice*>(p.state.getParameter(id));c->addItemList(choice->choices,1);c->setTooltip(String(id)=="wave"?"VCO 1 waveform (set MIX left or turn GAIN 2 down to solo)":String(id)=="mode"?"PURE: headroom / IRON: original analog drive / FAULT: asymmetric overload":id);addAndMakeVisible(c);ca.push_back(std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment>(p.state,id,*c));}
-  for(int i=0;i<p.getNumPrograms();++i)presets.addItem(p.getProgramName(i),i+1);presets.setSelectedId(p.getCurrentProgram()+1,dontSendNotification);presets.onChange=[this]{p.setCurrentProgram(presets.getSelectedId()-1);};addAndMakeVisible(presets);addAndMakeVisible(keyboard);addAndMakeVisible(xy);addAndMakeVisible(field);addAndMakeVisible(pad);pad.onStateChange=[this]{p.set("pad",pad.isDown()?1.f:0.f);};setSize(1200,812);
+  for(auto id:{"wave","wave2","mode","arp","octaves","sync","rate","oct1","oct2","hardSync","fmRoute","glideMode","repeat","shRate","ribbonScale","ribbonRoot","ribbonAction","spaceType"}){auto* c=combos.add(new ComboBox);comboIds.add(id);auto* choice=dynamic_cast<AudioParameterChoice*>(p.state.getParameter(id));c->addItemList(choice->choices,1);c->setTooltip(String(id)=="wave"?"VCO 1 waveform (set MIX left or turn GAIN 2 down to solo)":String(id)=="mode"?"PURE: headroom / IRON: original analog drive / FAULT: asymmetric overload":id);addAndMakeVisible(c);ca.push_back(std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment>(p.state,id,*c));}
+  for(int i=0;i<p.getNumPrograms();++i)presets.addItem(p.getProgramName(i),i+1);presets.setSelectedId(p.getCurrentProgram()+1,dontSendNotification);presets.onChange=[this]{p.setCurrentProgram(presets.getSelectedId()-1);};addAndMakeVisible(presets);addAndMakeVisible(keyboard);addAndMakeVisible(xy);addAndMakeVisible(field);addAndMakeVisible(pad);pad.onStateChange=[this]{p.set("pad",pad.isDown()?1.f:0.f);};
+  addAndMakeVisible(effectPage);
+  effectPage.onClick=[this]{showEffects=!showEffects;updatePage();};
+  rack.setInterceptsMouseClicks(false,true);
+  addChildComponent(rack);
+  for(auto* surface:{&tri,&echo,&chorus,&space})rack.addAndMakeVisible(surface);
+  rack.addAndMakeVisible(strike);
+  strike.onClick=[this]{
+   if(p.choice("spaceType")!=0)p.set("spaceType",0);
+   if(p.get("spaceY")<.2f)p.set("spaceY",.3f);
+   p.strikeRequested.store(true,std::memory_order_relaxed);
+  };
+  setSize(1200,812);
+  updatePage();
+ }
+ void updatePage(){
+  const auto inRack=[](const Component& c){return c.getY()>=330&&c.getY()<712;};
+  for(int i=0;i<knobs.size();++i){
+   const bool fxOnly=knobIds[i]=="triDecay";
+   if(fxOnly||inRack(*knobs[i])){knobs[i]->setVisible(fxOnly==showEffects);labels[i]->setVisible(fxOnly==showEffects);}
+  }
+  for(int i=0;i<combos.size();++i){
+   const bool fxOnly=comboIds[i]=="spaceType";
+   if(fxOnly||inRack(*combos[i]))combos[i]->setVisible(fxOnly==showEffects);
+  }
+  xy.setVisible(!showEffects);pad.setVisible(!showEffects);
+  rack.setVisible(showEffects);
+  effectPage.setButtonText(showEffects?"SYNTH":"FX / PLAY");
+  repaint();
  }
  ~Editor()override{setLookAndFeel(nullptr);}
  void paint(Graphics& g)override{
@@ -119,6 +292,7 @@ public:Editor(Processor& proc):AudioProcessorEditor(proc),p(proc),keyboard(p.key
   g.setColour(Colours::white);g.setFont(22.f);g.drawText("dvd.bass  /  CIRCUIT LAB 003",18,0,500,42,Justification::centredLeft);
   auto panel=[&](Rectangle<int> r,const String& title){g.setColour(Colour(0xfff0efe9));g.fillRoundedRectangle(r.toFloat(),5);g.setColour(Colour(0xff262924));g.drawRoundedRectangle(r.toFloat(),5,1.3f);g.fillRect(r.getX()+5,r.getY()+5,r.getWidth()-10,19);g.setColour(Colours::white);g.setFont(13.f);g.drawText(title,r.getX()+11,r.getY()+5,r.getWidth()-22,19,Justification::centredLeft);};
   panel({12,50,294,272},"SOURCE  /  OSCILLATOR CARTRIDGES");panel({884,50,304,272},"CIRCUIT / LADDER");
+  if(showEffects){panel({12,330,1176,382},"PLAY / FX");g.setColour(Colour(0xff262924));g.setFont(12.f);g.drawText("DRAG TO PLAY   /   DOUBLE-CLICK A PAD TO ZERO ITS AMOUNT",26,674,670,20,Justification::centredLeft);return;}
   panel({12,330,416,164},"MODULATION / CLOCK");panel({436,330,332,164},"CONTOUR / VCA");panel({776,330,412,164},"PLAY / XY");
   panel({12,502,600,108},"ARP / MOTION");panel({620,502,568,108},"PERFORMANCE / RIBBON");
   panel({12,618,1176,94},"FILTER ENVELOPE / ADSR");
@@ -130,7 +304,7 @@ public:Editor(Processor& proc):AudioProcessorEditor(proc),p(proc),keyboard(p.key
   label("ARP",22,532,125);label("ARP OCT",168,532,125);label("ARP CLOCK",314,532,125);
  }
  void resized()override{
-  presets.setBounds(940,7,246,28);
+  presets.setBounds(940,7,246,28);effectPage.setBounds(804,7,124,28);
   auto tile=[&](const char* id,int x,int y,int w,int h=42){int i=knobIds.indexOf(id);if(i>=0){labels[i]->setBounds(x,y,w,15);knobs[i]->setBounds(x,y+15,w,h-15);}};
   auto choiceAt=[&](const char* id,int x,int y,int w){int i=comboIds.indexOf(id);if(i>=0)combos[i]->setBounds(x,y,w,24);};
   choiceAt("wave",22,94,130);choiceAt("wave2",161,94,130);choiceAt("oct1",22,134,130);choiceAt("oct2",161,134,130);
@@ -142,8 +316,16 @@ public:Editor(Processor& proc):AudioProcessorEditor(proc),p(proc),keyboard(p.key
   tile("env",446,362,152);tile("attack",606,362,152);tile("decay",446,405,152);tile("sustain",606,405,152);tile("release",446,448,312);
   xy.setBounds(786,359,280,125);pad.setBounds(1074,359,104,125);
   choiceAt("arp",22,546,138);choiceAt("octaves",168,546,138);choiceAt("rate",314,546,138);tile("gate",460,532,142);tile("swing",22,571,430,36);
-  choiceAt("ribbonScale",630,533,140);choiceAt("ribbonRoot",778,533,90);tile("ribbon",630,565,548,38);
+  choiceAt("ribbonScale",630,533,140);choiceAt("ribbonRoot",778,533,90);choiceAt("ribbonAction",878,533,150);tile("ribbon",630,565,548,38);
   tile("filterAttack",24,654,270);tile("filterDecay",313,654,270);tile("filterSustain",602,654,270);tile("filterRelease",891,654,270);
+  rack.setBounds(22,361,1156,302);
+  tri.setBounds(0,0,281,246);
+  echo.setBounds(291,0,281,246);
+  chorus.setBounds(582,0,281,246);
+  space.setBounds(873,0,281,246);
+  strike.setBounds(1040,251,114,31);
+  choiceAt("spaceType",895,614,150);
+  tile("triDecay",24,612,270,42);
   keyboard.setBounds(12,722,1176,78);
  }
 

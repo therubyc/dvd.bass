@@ -1,4 +1,4 @@
-#include "Synth.h"
+#include "Effects.h"
 #include <iostream>
 #include <cstdlib>
 void require(bool v){if(!v)std::abort();}
@@ -43,5 +43,42 @@ int main(){
   for(int i=0;i<15000;++i)s.advanceFilterEnvelope();require(std::abs(s.fe-.4f)<.002f);
   s.on=false;for(int i=0;i<6000;++i)s.advanceFilterEnvelope();require(s.fe<.004f);}
  {dvd::Synth s;s.trigger(36);s.p.ribbonScale=1;s.ribbonPosition=3.f/7;require(s.ribbonOffset()==5);s.ribbonPosition=-3.f/7;require(s.ribbonOffset()==-5);s.p.ribbonScale=2;s.ribbonPosition=2.f/7;require(s.ribbonOffset()==3);s.p.ribbon=0;for(int i=0;i<24000;++i)s.next();require(s.ribbonPosition==0);}
+ // FX bypass is sample-identical, and each audible route remains bounded.
+ for(float rate:{44100.f,48000.f,96000.f}){
+  dvd::Effects effects;
+  effects.prepare(rate);
+  dvd::EffectControls settings;
+  for(int i=0;i<1000;++i){const auto out=effects.next(.2f,120,settings);require(out[0]==.2f&&out[1]==.2f);}
+  for(int path=0;path<4;++path){
+   effects.prepare(rate);settings={};
+   if(path==0)settings.echoY=1;
+   if(path==1)settings.chorusY=1;
+   if(path>=2){settings.spaceY=1;settings.spaceX=1;settings.diffuse=path==3;}
+   double wet=0,stereo=0,tail=0;
+   for(int i=0;i<int(rate*4);++i){
+    const float input=i<int(rate*.22f)?.23f*std::sin(2*dvd::pi*280*i/rate):0;
+    const auto out=effects.next(input,120,settings);
+    require(std::isfinite(out[0])&&std::isfinite(out[1])&&std::abs(out[0])<=.98f&&std::abs(out[1])<=.98f);
+    wet+=std::abs(out[0]-input);stereo+=std::abs(out[0]-out[1]);
+    if(i>int(rate*3.9f))tail+=std::abs(out[0])+std::abs(out[1]);
+   }
+   require(wet>1&&stereo>1&&tail<rate*.025);
+  }
+ }
+ {dvd::Synth dry,drive;dry.prepare(48000);drive.prepare(48000);dry.trigger(36);drive.trigger(36);
+  drive.p.triMix=.8f;double delta=0;
+  for(int i=0;i<10000;++i)delta+=std::abs(dry.next()-drive.next());
+  require(delta>1);}
+ {dvd::Synth source;source.prepare(48000);source.trigger(36);
+  dvd::NoteEcho echo;echo.prepare(48000);source.p.ribbonAction=1;source.p.ribbonScale=2;
+  source.p.ribbon=.9f;echo.updatePatch(source.p,120);
+  for(int i=0;i<6000;++i)echo.next(source,0,false);
+  require(echo.voice.note==38&&echo.remaining==2);
+  source.p.ribbon=0;
+  for(int i=0;i<6000;++i)echo.next(source,0,false);
+  require(echo.voice.note==39&&echo.remaining==1);
+  for(int i=0;i<6000;++i)echo.next(source,0,false);
+  require(echo.voice.note==41&&echo.remaining==0);
+  echo.cancel();require(echo.next(source,0,false)==0);}
  std::cout<<"DSP stability, release, arp octave and panic passed\n";
 }

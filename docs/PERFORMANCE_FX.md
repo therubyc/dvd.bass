@@ -1,0 +1,23 @@
+# Spielbare Effekte
+
+Im Plugin öffnet **FX / PLAY** vier XY-Flächen. Ziehen verändert beide Achsen. Ein Doppelklick setzt den Effektanteil auf null. Die Kurven skizzieren die jeweilige Einstellung. Leuchtstärke und Ringwachstum folgen dem gemessenen DSP-Pegel.
+
+| Fläche | Horizontal | Vertikal |
+| --- | --- | --- |
+| TRI-SAW | Tonhöhe bezogene Grenzfrequenz des subtrahierten Tiefpasses | Anteil der verzerrten Signalform |
+| ECHO | Delay-Zeit relativ zum Beat | Send, Feedback und Return |
+| CHORUS | Modulationsrate und -tiefe | Chorus-Anteil |
+| SPACE | Dämpfung und Rückkopplung der Feder oder des diffusen Raums | Reverb-Anteil |
+
+**TRI-SAW** läuft innerhalb des vierfach oversampelten Stimmenpfads. Ein geclippter Zweig wird mit seiner invertierten, tiefpassgefilterten Kopie gemischt. Der trockene Stimmenpfad gibt dem Grundton eine Untergrenze. Der separate Decay regelt, wie schnell die Färbung vom Anschlag auf ihren Sustain-Anteil fällt. Die Klangfarben im Preset **House Tri-Saw** sind ein Ausgangspunkt für den pegelangepassten Vergleich mit Drive.
+
+**NOTE ECHO** ersetzt bei Bedarf die Pitch-Geste des Ribbons. Halte eine Note und wische seitwärts. Drei interne Sechzehntel-Echos laufen auf- oder abwärts durch die gewählte Skala. Bei BEND dient Moll als Skala für die Echos. Ein zusätzlicher interner Stimmenpfad lässt die Originalnote stehen und triggert Filter und Amp für jede Wiederholung neu. Im laufenden Host beginnt die Folge am nächsten Sechzehntel. In Standalone beginnt sie nach einer Sechzehntel. Die Färbung ist in **Spring Steps** direkt spielbar.
+
+**STRIKE** schaltet auf SPRING und regt die Feder mit einem kurzen Impuls an. Bei sehr kleinem Reverb-Anteil hebt der Button den Mix auf 30 % an.
+
+## Quellen und Umsetzung
+
+- Holters und Parker, *A Combined Model for a Bucket Brigade Device and its Input and Output Filters*, DAFx 2018. Die Delay-Zeit beeinflusst hier die Bandbreite in der Rückkopplung. Der Chorus nutzt kurze gegenläufig modulierte Taps und einen bassbereinigten Return. Beide nutzen interpolierte Puffer als erste Annäherung. Das Paper modelliert zusätzlich die variable Clock und die umgebenden Schaltungsfilter. [Paper](https://www.hsu-hh.de/ant/wp-content/uploads/sites/699/2018/09/Holters-Parker-2018-A-Combined-Model-for-a-Bucket-Brigade-Device-and-its-Input-and-Output-Filters.pdf)
+- Parker, *Efficient Dispersion Generation Structures for Spring Reverb Emulation*, 2011. Allpass-Ketten verteilen die Energie eines Impulses frequenzabhängig über die Zeit. In SPRING sitzen vier kurze Stufen pro Kanal mit unterschiedlichen Umlaufzeiten in der Rückkopplung. [Paper](https://link.springer.com/article/10.1155/2011/646134) · [Hörbeispiele](https://research.spa.aalto.fi/publications/papers/jasp-spring/)
+- Dattorro, *Effect Design, Part 1*, JAES 1997. DIFFUSE nutzt Allpass-Diffusion und zwei unterschiedlich lange, leicht modulierte, gekreuzt rückgekoppelte Delay-Linien. Das ist die eigene Implementierung einer klassischen Reverb-Topologie. [Paper](https://aes.org/publications/elibrary/elibrary-page/?id=10160)
+- Griesinger, *Uncolored Acoustic Enhancement Through Multiple Time Variant Processors*. Als Perspektive aus Lexicons Entwicklung erklärt der Beitrag, wie Zeitvariation stationäre Färbungen in rezirkulierenden Systemen reduzieren kann. DIFFUSE setzt dafür kleine gegenläufige Delay-Modulation ein. [Paper](https://www.ioa.org.uk/system/files/publications/D%20GRIESINGER%20UNCOLORED%20ACOUSTIC%20ENHANCEMENT%20THROUGH%20MULTIPLE%20TIME%20VARIANT%20PROCESSORS.pdf)
