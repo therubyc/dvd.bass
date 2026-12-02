@@ -80,5 +80,31 @@ int main(){
   for(int i=0;i<6000;++i)echo.next(source,0,false);
   require(echo.voice.note==41&&echo.remaining==0);
   echo.cancel();require(echo.next(source,0,false)==0);}
+ // The selected band shapes both stereo taps and the recirculating signal.
+ for(float frequency:{90.f,800.f,6000.f}){
+  auto wetRms=[&](float hp,float lp){
+   dvd::Effects effects;
+   effects.prepare(48000);
+   dvd::EffectControls settings;
+   settings.echoY=.72f;settings.echoHighpass=hp;settings.echoLowpass=lp;
+   double energy=0;
+   for(int i=0;i<64000;++i){
+    const float dry=.08f*std::sin(2*dvd::pi*frequency*i/48000);
+    const auto stereo=effects.next(dry,120,settings);
+    if(i>40000)for(float output:stereo)energy+=(output-dry)*(output-dry);
+   }
+   return energy;
+  };
+  require(wetRms(350,1500)<wetRms(20,20000)*(frequency==800.f?1.2:.32));
+  if(frequency==800.f)require(wetRms(350,1500)>wetRms(20,20000)*.3);
+ }
+ {double level[2]{};
+  for(int index=0;index<2;++index){
+   dvd::Synth synth;synth.prepare(48000);synth.p.mode=0;synth.p.drive=index?4.5f:.5f;
+   synth.p.env=0;synth.p.sustain=.75f;synth.midi(36,true);
+   for(int i=0;i<24000;++i){const float sample=synth.next();if(i>=12000)level[index]+=sample*sample;}
+  }
+  require(level[1]>level[0]*2);
+ }
  std::cout<<"DSP stability, release, arp octave and panic passed\n";
 }

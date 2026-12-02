@@ -278,7 +278,9 @@ struct Synth {
   float sample=decimator.output();
   dc+=(1-std::exp(-2*pi*8/sr))*(sample-dc);
   // Output trim follows drive in PURE without changing the feedback or saturation stages.
-  const float gainDb=modePure*(2.f+.8f*clamp(p.drive,0,5));
+  const float drive=clamp(p.drive,.5f,5.f);
+  // Fill the low-drive level gap while leaving room for the louder high-drive signal.
+  const float gainDb=modePure*(6.5f+.8f*drive-3.f*(drive-.5f)/4.5f);
   pureMakeup+=smooth*(std::exp2(gainDb/6.0206f)-pureMakeup);
   return clamp((sample-dc)*p.volume*pureMakeup,-.98f,.98f);
  }

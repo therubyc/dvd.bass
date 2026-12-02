@@ -32,10 +32,13 @@ struct DelayBuffer {
 struct EffectControls {
  float echoX=.45f,echoY=0,chorusX=.35f,chorusY=0,spaceX=.45f,spaceY=0;
  bool diffuse=false;
+ float echoHighpass=105.f,echoLowpass=20000.f;
 };
 
 struct Effects {
- float rate=48000,phase=0,echoTime=0,echoLow=0,echoDC=0,chorusLow=0,chorusDC=0,spaceDC=0;
+ float rate=48000,phase=0,echoTime=0,chorusLow=0,chorusDC=0,spaceDC=0;
+ float echoHighpass=105.f,echoLowpass=20000.f,echoBandwidth=4200.f;
+ std::array<float,2> echoLow{},echoDC{};
  float echoLevel=0,chorusLevel=0,spaceLevel=0,tankBlend=0;
  std::array<float,2> springDamp{},diffuseDamp{};
  std::array<float,3> activity{};
@@ -71,13 +74,21 @@ struct Effects {
   const float targetDelay=rate*beat*(.125f+.875f*p.echoX);
   echoTime+=pole(4)*(targetDelay-echoTime);
   const float delayed=echo.read(echoTime+rate*.0025f*lfo);
-  const float bandwidth=clamp(4200.f*rate/std::max(1.f,4*echoTime),650.f,6500.f);
-  echoDC+=pole(105)*(delayed-echoDC);
-  echoLow+=pole(bandwidth)*((delayed-echoDC)-echoLow);
+  echoHighpass+=smoothing*(clamp(p.echoHighpass,20.f,10000.f)-echoHighpass);
+  const float highCut=clamp(p.echoLowpass,25.f,20000.f);
+  echoLowpass+=smoothing*(highCut-echoLowpass);
+  const float clockBandwidth=clamp(4200.f*rate/std::max(1.f,4*echoTime),650.f,6500.f);
+  echoBandwidth=std::min(echoLowpass,clockBandwidth);
+  const float hp=pole(echoHighpass),lp=pole(echoBandwidth);
+  const std::array<float,2> taps{delayed,echo.read(echoTime*.77f)};
+  for(std::size_t channel=0;channel<taps.size();++channel){
+   echoDC[channel]+=hp*(taps[channel]-echoDC[channel]);
+   echoLow[channel]+=lp*(taps[channel]-echoDC[channel]-echoLow[channel]);
+  }
   const float feedback=.22f+.65f*echoLevel;
-  echo.push(std::tanh(dry*echoLevel+feedback*echoLow));
-  const float echoLeft=echoLow*echoLevel*.74f;
-  const float echoRight=echo.read(echoTime*.77f)*echoLevel*.48f;
+  echo.push(std::tanh(dry*echoLevel+feedback*echoLow[0]));
+  const float echoLeft=echoLow[0]*echoLevel*.74f;
+  const float echoRight=echoLow[1]*echoLevel*.48f;
 
   chorusDC+=pole(160)*(dry-chorusDC);
   chorusLow+=pole(4900)*((dry-chorusDC)-chorusLow);

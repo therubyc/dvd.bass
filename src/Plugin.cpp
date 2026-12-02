@@ -4,7 +4,7 @@
 using namespace juce;
 struct Spec{const char* id;float lo,hi,def;};
 static constexpr Spec specs[]={
- {"cutoff",25,16000,620},{"res",0,1,.35f},{"drive",.5f,5,1.5f},{"mix",0,1,.4f},{"pwm",.08f,.92f,.46f},{"detune",-1200,1200,7},{"env",0,5,2.2f},{"attack",.001f,1,.005f},{"decay",.02f,2,.18f},{"sustain",0,1,.45f},{"release",.01f,2,.12f},{"sh",0,4,0},{"swing",0,.45f,.12f},{"gate",.1f,1,.58f},{"volume",0,1,.58f},{"x",-1,1,0},{"y",-1,1,0},{"ribbon",-1,1,0},{"pad",0,1,0},{"gain1",0,1.5f,1},{"gain2",0,1.5f,1},{"tune1",-1200,1200,0},{"glide",0,.5f,0},{"fm",0,2,0},{"shSlew",0,.25f,0},{"shSeed",1,65535,12345},{"filterAttack",0,2,0},{"filterDecay",0,3,0},{"filterSustain",0,1,0},{"filterRelease",0,3,0},{"triMix",0,1,0},{"triTone",0,1,.5f},{"triDecay",.005f,.3f,.07f},{"echoX",0,1,.45f},{"echoY",0,1,0},{"chorusX",0,1,.35f},{"chorusY",0,1,0},{"spaceX",0,1,.45f},{"spaceY",0,1,0}};
+ {"cutoff",25,16000,620},{"res",0,1,.35f},{"drive",.5f,5,1.5f},{"mix",0,1,.4f},{"pwm",.08f,.92f,.46f},{"detune",-1200,1200,7},{"env",0,5,2.2f},{"attack",.001f,1,.005f},{"decay",.02f,2,.18f},{"sustain",0,1,.45f},{"release",.01f,2,.12f},{"sh",0,4,0},{"swing",0,.45f,.12f},{"gate",.1f,1,.58f},{"volume",0,1,.58f},{"x",-1,1,0},{"y",-1,1,0},{"ribbon",-1,1,0},{"pad",0,1,0},{"gain1",0,1.5f,1},{"gain2",0,1.5f,1},{"tune1",-1200,1200,0},{"glide",0,.5f,0},{"fm",0,2,0},{"shSlew",0,.25f,0},{"shSeed",1,65535,12345},{"filterAttack",0,2,0},{"filterDecay",0,3,0},{"filterSustain",0,1,0},{"filterRelease",0,3,0},{"triMix",0,1,0},{"triTone",0,1,.5f},{"triDecay",.005f,.3f,.07f},{"echoX",0,1,.45f},{"echoY",0,1,0},{"chorusX",0,1,.35f},{"chorusY",0,1,0},{"spaceX",0,1,.45f},{"spaceY",0,1,0},{"echoHighpass",20,10000,105},{"echoLowpass",25,20000,20000}};
 static AudioProcessorValueTreeState::ParameterLayout layout(){
  AudioProcessorValueTreeState::ParameterLayout l;
  for(auto s:specs){NormalisableRange<float> r(s.lo,s.hi);if(String(s.id)=="shSeed")r.interval=1;if(String(s.id)=="cutoff")r.setSkewForCentre(620);l.add(std::make_unique<AudioParameterFloat>(ParameterID{s.id,1},s.id,r,s.def));}
@@ -21,7 +21,7 @@ public:
  MidiKeyboardState keys;
  std::atomic<bool> strikeRequested{false};
  std::array<std::atomic<float>,4> fxActivity;
- std::atomic<float> liveNoteEcho{0};
+ std::atomic<float> liveNoteEcho{0},liveEchoBandwidth{4200};
  std::array<std::atomic<float>,256> scope{};std::atomic<unsigned> scopePos{0};std::atomic<float> liveCut{620},liveMod{0};unsigned scopeClock=0;
  Processor():AudioProcessor(BusesProperties().withOutput("Output",AudioChannelSet::stereo(),true)){for(auto& x:scope)x.store(0,std::memory_order_relaxed);for(auto& x:fxActivity)x.store(0,std::memory_order_relaxed);setCurrentProgram(5);}
  const String getName()const override{return JucePlugin_Name;}
@@ -57,7 +57,7 @@ public:
   p.wave=choice("wave");p.wave2=choice("wave2");p.mode=choice("mode");p.arp=choice("arp");p.sync=choice("sync");p.oct1=choice("oct1")-2;p.oct2=choice("oct2")-2;p.hardSync=choice("hardSync");p.fmRoute=choice("fmRoute");p.glideMode=choice("glideMode");p.repeat=choice("repeat");p.shRate=choice("shRate");p.ribbonScale=choice("ribbonScale");p.ribbonRoot=choice("ribbonRoot");
 #undef P
   p.octaves=1+choice("octaves");p.rate=1<<choice("rate");
-  const dvd::EffectControls fx{get("echoX"),get("echoY"),get("chorusX"),get("chorusY"),get("spaceX"),get("spaceY"),choice("spaceType")==1};
+  const dvd::EffectControls fx{get("echoX"),get("echoY"),get("chorusX"),get("chorusY"),get("spaceX"),get("spaceY"),choice("spaceType")==1,get("echoHighpass"),get("echoLowpass")};
   bool hostClock=false;
   double startPpq=0;
   if(auto* ph=getPlayHead())if(auto pos=ph->getPosition()){
@@ -101,6 +101,7 @@ public:
   for(std::size_t k=0;k<peaks.size();++k)
    fxActivity[k].store(std::max(peaks[k],fxActivity[k].load(std::memory_order_relaxed)*.88f),std::memory_order_relaxed);
   liveNoteEcho.store(std::max(echoPeak,liveNoteEcho.load(std::memory_order_relaxed)*.88f),std::memory_order_relaxed);
+  liveEchoBandwidth.store(effects.echoBandwidth,std::memory_order_relaxed);
   liveCut.store(synth.cut,std::memory_order_relaxed);liveMod.store(synth.shValue,std::memory_order_relaxed);
  }
  bool hasEditor()const override{return true;}AudioProcessorEditor* createEditor()override;
@@ -202,6 +203,91 @@ public:
  }
 };
 
+class EchoFilter final : public Component, public SettableTooltipClient, private Timer{
+ Processor& processor;
+ enum Drag { none, low, high, band };
+ Drag drag=none;
+ float anchor=0,initialLow=0,initialHigh=0;
+ static constexpr float minHz=20.f,maxHz=20000.f,minRatio=1.122462f;
+ Rectangle<float> plot() const{return getLocalBounds().toFloat().reduced(12).withTrimmedTop(19).withTrimmedBottom(19);}
+ static float proportion(float hz){return std::log(hz/minHz)/std::log(maxHz/minHz);}
+ float hzAt(float pixel) const{
+  const auto r=plot();
+  return minHz*std::pow(maxHz/minHz,jlimit(0.f,1.f,(pixel-r.getX())/r.getWidth()));
+ }
+ float pixelAt(float hz) const{const auto r=plot();return r.getX()+r.getWidth()*proportion(hz);}
+ void gesture(bool begin){
+  for(const auto* id:{"echoHighpass","echoLowpass"})if(drag==band||(drag==low&&String(id)=="echoHighpass")||(drag==high&&String(id)=="echoLowpass")){
+   auto* param=processor.state.getParameter(id);
+   if(begin)param->beginChangeGesture();else param->endChangeGesture();
+  }
+ }
+ static String hzLabel(float hz){
+  return hz>=1000.f?String(hz/1000.f,1)+" kHz":String(hz,0)+" Hz";
+ }
+public:
+ explicit EchoFilter(Processor& p):processor(p){setTitle("Echo feedback filters");setTooltip("Drag either edge to set the cutoff. Drag inside the band to move both cutoffs.");}
+ ~EchoFilter() override{gesture(false);}
+ void visibilityChanged() override{if(isShowing())startTimerHz(30);else stopTimer();}
+ void timerCallback() override{repaint();}
+ void mouseDown(const MouseEvent& e) override{
+  if(!e.mods.isLeftButtonDown())return;
+  initialLow=processor.get("echoHighpass");initialHigh=processor.get("echoLowpass");
+  const float x=e.position.x;
+  const float left=pixelAt(initialLow),right=pixelAt(initialHigh);
+  const float leftDistance=std::abs(x-left),rightDistance=std::abs(x-right);
+  if(std::min(leftDistance,rightDistance)<10.f||x<left||x>right)drag=leftDistance<rightDistance?low:high;
+  else drag=band;
+  anchor=hzAt(x);
+  gesture(true);
+  if(x<left-10.f||x>right+10.f)mouseDrag(e);
+ }
+ void mouseDrag(const MouseEvent& e) override{
+  const float target=hzAt(e.position.x);
+  if(drag==low)processor.set("echoHighpass",jlimit(minHz,std::max(minHz,std::min(10000.f,processor.get("echoLowpass")/minRatio)),target));
+  if(drag==high)processor.set("echoLowpass",jlimit(std::max(25.f,processor.get("echoHighpass")*minRatio),maxHz,target));
+  if(drag==band){
+   const float factor=jlimit(std::max(minHz/initialLow,25.f/initialHigh),std::min(10000.f/initialLow,maxHz/initialHigh),target/anchor);
+   processor.set("echoHighpass",initialLow*factor);
+   processor.set("echoLowpass",initialHigh*factor);
+  }
+  repaint();
+ }
+ void mouseUp(const MouseEvent&) override{gesture(false);drag=none;}
+ void paint(Graphics& g) override{
+  const auto r=plot();
+  const float hp=processor.get("echoHighpass"),lp=processor.get("echoLowpass");
+  const float actual=processor.liveEchoBandwidth.load(std::memory_order_relaxed);
+  const Colour gold(0xfff5d875);
+  g.setColour(Colour(0xff171b18));g.fillRoundedRectangle(getLocalBounds().toFloat().reduced(1),5);
+  g.setFont(11.f);g.setColour(gold);
+  g.drawText("FEEDBACK BAND",12,4,getWidth()-24,16,Justification::centredLeft);
+  g.setColour(Colour(0xff384438));
+  for(float freq:{50.f,100.f,250.f,500.f,1000.f,2500.f,5000.f,10000.f})
+   g.drawVerticalLine(int(pixelAt(freq)),r.getY(),r.getBottom());
+  for(int row=0;row<3;++row)g.drawHorizontalLine(int(r.getY()+r.getHeight()*row*.5f),r.getX(),r.getRight());
+  const float lowX=pixelAt(hp),highX=pixelAt(lp);
+  g.setColour(gold.withAlpha(.12f));
+  if(highX>lowX)g.fillRect(lowX,r.getY(),highX-lowX,r.getHeight());
+  Path response;
+  for(int i=0;i<100;++i){
+   const float fraction=float(i)/99.f;
+   const float hz=minHz*std::pow(maxHz/minHz,fraction);
+   const float db=-10.f*std::log10((1.f+std::pow(hp/hz,2.f))*(1.f+std::pow(hz/actual,2.f)));
+   const float x=r.getX()+r.getWidth()*fraction;
+   const float y=r.getY()+r.getHeight()*jlimit(0.f,1.f,-db/36.f);
+   if(i==0)response.startNewSubPath(x,y);else response.lineTo(x,y);
+  }
+  g.setColour(gold);g.strokePath(response,PathStrokeType(1.5f));
+  for(float x:{lowX,highX}){
+   g.setColour(gold.withAlpha(.66f));g.drawLine(x,r.getY(),x,r.getBottom(),1.f);
+   g.setColour(gold);g.fillEllipse(x-3,r.getCentreY()-3,6,6);
+  }
+  g.setColour(Colour(0xffe6eadb));
+  g.drawText(hzLabel(hp)+"  —  "+hzLabel(lp),12,getHeight()-21,getWidth()-24,17,Justification::centredLeft);
+ }
+};
+
 class SignalField final:public Component,private Timer{
  Processor& p;
 public:
@@ -228,6 +314,7 @@ class Editor final:public AudioProcessorEditor{
  TextButton pad{"PUNCH"},effectPage{"FX / PLAY"},strike{"STRIKE"};
  Component rack;
  EffectPad tri{p,"triTone","triMix","TRI-SAW","TONE","AMOUNT",Colour(0xffffa270),0};
+ EchoFilter echoFilter{p};
  EffectPad echo{p,"echoX","echoY","ECHO","TIME","REGEN",Colour(0xfff5d875),1};
  EffectPad chorus{p,"chorusX","chorusY","CHORUS","MOTION","MIX",Colour(0xff9ad5b2),2};
  EffectPad space{p,"spaceX","spaceY","SPACE","TENSION","MIX",Colour(0xffbba9fa),3};
@@ -262,6 +349,7 @@ public:Editor(Processor& proc):AudioProcessorEditor(proc),p(proc),keyboard(p.key
   rack.setInterceptsMouseClicks(false,true);
   addChildComponent(rack);
   for(auto* surface:{&tri,&echo,&chorus,&space})rack.addAndMakeVisible(surface);
+  rack.addAndMakeVisible(echoFilter);
   rack.addAndMakeVisible(strike);
   strike.onClick=[this]{
    if(p.choice("spaceType")!=0)p.set("spaceType",0);
@@ -320,7 +408,8 @@ public:Editor(Processor& proc):AudioProcessorEditor(proc),p(proc),keyboard(p.key
   tile("filterAttack",24,654,270);tile("filterDecay",313,654,270);tile("filterSustain",602,654,270);tile("filterRelease",891,654,270);
   rack.setBounds(22,361,1156,302);
   tri.setBounds(0,0,281,246);
-  echo.setBounds(291,0,281,246);
+  echo.setBounds(291,0,281,150);
+  echoFilter.setBounds(291,156,281,90);
   chorus.setBounds(582,0,281,246);
   space.setBounds(873,0,281,246);
   strike.setBounds(1040,251,114,31);

@@ -21,3 +21,9 @@ Im Plugin öffnet **FX / PLAY** vier XY-Flächen. Ziehen verändert beide Achsen
 - Parker, *Efficient Dispersion Generation Structures for Spring Reverb Emulation*, 2011. Allpass-Ketten verteilen die Energie eines Impulses frequenzabhängig über die Zeit. In SPRING sitzen vier kurze Stufen pro Kanal mit unterschiedlichen Umlaufzeiten in der Rückkopplung. [Paper](https://link.springer.com/article/10.1155/2011/646134) · [Hörbeispiele](https://research.spa.aalto.fi/publications/papers/jasp-spring/)
 - Dattorro, *Effect Design, Part 1*, JAES 1997. DIFFUSE nutzt Allpass-Diffusion und zwei unterschiedlich lange, leicht modulierte, gekreuzt rückgekoppelte Delay-Linien. Das ist die eigene Implementierung einer klassischen Reverb-Topologie. [Paper](https://aes.org/publications/elibrary/elibrary-page/?id=10160)
 - Griesinger, *Uncolored Acoustic Enhancement Through Multiple Time Variant Processors*. Als Perspektive aus Lexicons Entwicklung erklärt der Beitrag, wie Zeitvariation stationäre Färbungen in rezirkulierenden Systemen reduzieren kann. DIFFUSE setzt dafür kleine gegenläufige Delay-Modulation ein. [Paper](https://www.ioa.org.uk/system/files/publications/D%20GRIESINGER%20UNCOLORED%20ACOUSTIC%20ENHANCEMENT%20THROUGH%20MULTIPLE%20TIME%20VARIANT%20PROCESSORS.pdf)
+
+## Echo feedback band
+
+Drag the left edge for the low cut and the right edge for the high cut. Drag inside the band to move both edges together on a logarithmic frequency scale. The displayed curve includes the clock-dependent bandwidth limit. Both stereo taps use the selected filters, and the filtered main tap feeds back into the delay. The dry output stays outside the band filter. Both cutoffs are stored with the patch and can be automated.
+
+PURE uses smoothed post-circuit gain to reduce the level gap at low and medium Drive. Its existing mixer drive still increases level as Drive rises, and the extra correction tapers toward the top of the control range.
