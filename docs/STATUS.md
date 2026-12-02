@@ -12,3 +12,6 @@ Implemented implicit nonlinear zero-delay feedback, VCO curvature and independen
 
 ## Circuit contrast 0.2.1
 Added individual smoothed VCO gains, explicit choice-index reads, differentiated PURE/IRON/FAULT profiles, Electro Wire factory patch. Windows GCC core tests pass including normalized waveform/circuit difference, oscillator gain mute and held-note waveform switching. Full host/plugin UI testing pending.
+
+## 0.3 sprint
+Core tests pass locally (GCC): fractional hard sync, audible change with sync enabled, FM stability, legato glide, seeded repeat and host-aligned repetition, all prior regressions. New presets Sync Stab, Glide Circuit, Clockwork, FM Grit. Functional panel prototype with grouped controls, large scope and XY. Full JUCE build and listening pending; modulation matrix, step lane editing, gesture recording and detailed procedural interference visual remain roadmap items.

@@ -16,6 +16,9 @@ jobs:
       - run: cmake --preset ${{ matrix.preset }}
       - run: cmake --build --preset ${{ matrix.preset }} --parallel 4
       - run: ctest --preset ${{ matrix.preset }} --output-on-failure
+      - name: Include macOS installation guide
+        if: matrix.preset == 'mac'
+        run: cp docs/MACOS_INSTALL.md build/mac/DVDBass_artefacts/Release/
       - uses: actions/upload-artifact@v4
         with:
           name: dvd-bass-${{ matrix.preset }}

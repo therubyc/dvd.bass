@@ -1,4 +1,5 @@
-#include "Synth.h"
+#include "Effects.h"
+#include "GestureLoop.h"
 #include <iostream>
 #include <cstdlib>
 void require(bool v){if(!v)std::abort();}
@@ -33,5 +34,111 @@ int main(){
  require(rms(render(0,1,1,0))>.01&&rms(render(0,1,0,1))>.01);
  {dvd::Synth s;s.prepare(48000);s.p.cutoff=10000;s.p.mix=0;s.midi(36,true);for(int i=0;i<4800;++i)s.next();s.p.wave=2;s.p.mode=2;for(int i=0;i<4800;++i)require(std::isfinite(s.next()));s.p.gain1=0;for(int i=0;i<24000;++i)s.next();require(s.oscGainA<.0001);}
  {dvd::Synth a,b;a.prepare(48000);b.prepare(48000);for(auto* s:{&a,&b}){s->p.cutoff=16000;s->p.mix=0;s->p.env=0;s->p.mode=1;s->midi(36,true);}for(int i=0;i<24000;++i){a.next();b.next();}b.p.wave=1;double delta=0;for(int i=0;i<4096;++i){float d=a.next()-b.next();delta+=d*d;}require(delta>1);}
+ // Hard sync resets at fractional master wrap; oscillator modulation is phase-continuous.
+ {dvd::Osc a,b;a.p=.9f;b.p=.3f;a.next(200,1000,0,.5);require(a.wrap>=0&&a.wrap<=1);b.next(300,1000,0,.5,a.wrap);require(std::abs(b.p-.15f)<.001f);}
+ {dvd::Synth s;s.prepare(48000);s.p.glide=.1f;s.p.glideMode=1;s.midi(36,true);for(int i=0;i<1000;++i)s.next();s.midi(48,true);require(s.currentPitch==36);for(int i=0;i<2400;++i)s.next();require(s.currentPitch>44&&s.currentPitch<48);s.midi(48,false);require(s.note==36);}
+ {dvd::Synth s;s.p.repeat=2;s.p.shSeed=3456;float vals[8];for(auto& x:vals){s.refreshSH();x=s.heldRandom;}for(float x:vals){s.refreshSH();require(s.heldRandom==x);}s.p.sync=1;s.clockHost(0);float first=s.heldRandom;s.clockHost(2);require(s.heldRandom==first);s.clockHost(0);require(s.heldRandom==first);}
+ {dvd::Synth a,b;a.prepare(48000);b.prepare(48000);for(auto* s:{&a,&b}){s->p.wave=0;s->p.mix=1;s->p.oct2=1;s->p.detune=500;s->p.cutoff=16000;s->p.env=0;s->midi(36,true);}b.p.hardSync=1;double d=0;for(int i=0;i<12000;++i){float y=a.next()-b.next();d+=y*y;}require(d>1);b.p.fmRoute=1;b.p.fm=1.5f;for(int i=0;i<24000;++i)require(std::isfinite(b.next()));}
+ {dvd::Synth s;s.prepare(48000);s.p.filterAttack=.05f;s.p.filterDecay=.04f;s.p.filterSustain=.4f;s.p.filterRelease=.025f;s.trigger(36);
+  for(int i=0;i<1200;++i)s.advanceFilterEnvelope();require(std::abs(s.fe-.5f)<.002f);
+  for(int i=0;i<15000;++i)s.advanceFilterEnvelope();require(std::abs(s.fe-.4f)<.002f);
+  s.on=false;for(int i=0;i<6000;++i)s.advanceFilterEnvelope();require(s.fe<.004f);}
+ {dvd::Synth s;s.trigger(36);s.p.ribbonScale=1;s.ribbonPosition=3.f/7;require(s.ribbonOffset()==5);s.ribbonPosition=-3.f/7;require(s.ribbonOffset()==-5);s.p.ribbonScale=2;s.ribbonPosition=2.f/7;require(s.ribbonOffset()==3);s.p.ribbon=0;for(int i=0;i<24000;++i)s.next();require(s.ribbonPosition==0);}
+ // FX bypass is sample-identical, and each audible route remains bounded.
+ for(float rate:{44100.f,48000.f,96000.f}){
+  dvd::Effects effects;
+  effects.prepare(rate);
+  dvd::EffectControls settings;
+  for(int i=0;i<1000;++i){const auto out=effects.next(.2f,120,settings);require(out[0]==.2f&&out[1]==.2f);}
+  for(int path=0;path<4;++path){
+   effects.prepare(rate);settings={};
+   if(path==0)settings.echoY=1;
+   if(path==1)settings.chorusY=1;
+   if(path>=2){settings.spaceY=1;settings.spaceX=1;settings.diffuse=path==3;}
+   double wet=0,stereo=0,tail=0;
+   for(int i=0;i<int(rate*4);++i){
+    const float input=i<int(rate*.22f)?.23f*std::sin(2*dvd::pi*280*i/rate):0;
+    const auto out=effects.next(input,120,settings);
+    require(std::isfinite(out[0])&&std::isfinite(out[1])&&std::abs(out[0])<=.98f&&std::abs(out[1])<=.98f);
+    wet+=std::abs(out[0]-input);stereo+=std::abs(out[0]-out[1]);
+    if(i>int(rate*3.9f))tail+=std::abs(out[0])+std::abs(out[1]);
+   }
+   require(wet>1&&stereo>1&&tail<rate*.025);
+  }
+ }
+ {dvd::Synth dry,drive;dry.prepare(48000);drive.prepare(48000);dry.trigger(36);drive.trigger(36);
+  drive.p.triMix=.8f;double delta=0;
+  for(int i=0;i<10000;++i)delta+=std::abs(dry.next()-drive.next());
+  require(delta>1);}
+ {dvd::Synth source;source.prepare(48000);source.trigger(36);
+  dvd::NoteEcho echo;echo.prepare(48000);source.p.ribbonAction=1;source.p.ribbonScale=2;
+  source.p.ribbon=.9f;echo.updatePatch(source.p,120);
+  for(int i=0;i<6000;++i)echo.next(source,0,false);
+  require(echo.voice.note==38&&echo.remaining==2);
+  source.p.ribbon=0;
+  for(int i=0;i<6000;++i)echo.next(source,0,false);
+  require(echo.voice.note==39&&echo.remaining==1);
+  for(int i=0;i<6000;++i)echo.next(source,0,false);
+  require(echo.voice.note==41&&echo.remaining==0);
+  echo.cancel();require(echo.next(source,0,false)==0);}
+ // The selected band shapes both stereo taps and the recirculating signal.
+ for(float frequency:{90.f,800.f,6000.f}){
+  auto wetRms=[&](float hp,float lp){
+   dvd::Effects effects;
+   effects.prepare(48000);
+   dvd::EffectControls settings;
+   settings.echoY=.72f;settings.echoHighpass=hp;settings.echoLowpass=lp;
+   double energy=0;
+   for(int i=0;i<64000;++i){
+    const float dry=.08f*std::sin(2*dvd::pi*frequency*i/48000);
+    const auto stereo=effects.next(dry,120,settings);
+    if(i>40000)for(float output:stereo)energy+=(output-dry)*(output-dry);
+   }
+   return energy;
+  };
+  require(wetRms(350,1500)<wetRms(20,20000)*(frequency==800.f?1.2:.32));
+  if(frequency==800.f)require(wetRms(350,1500)>wetRms(20,20000)*.3);
+ }
+ {double level[2]{};
+  for(int index=0;index<2;++index){
+   dvd::Synth synth;synth.prepare(48000);synth.p.mode=0;synth.p.drive=index?4.5f:.5f;
+   synth.p.env=0;synth.p.sustain=.75f;synth.midi(36,true);
+   for(int i=0;i<24000;++i){const float sample=synth.next();if(i>=12000)level[index]+=sample*sample;}
+  }
+  require(level[1]>level[0]*2);
+ }
+ {dvd::Synth synth;synth.p.modShape=1;synth.p.sync=1;synth.p.shRate=3;
+  synth.clockHost(.0625);require(std::abs(synth.modulationAtPhase()-1)<.0001f);
+  synth.p.modShape=2;synth.clockHost(.125);require(std::abs(synth.modulationAtPhase()-1)<.0001f);
+  synth.p.modShape=3;require(std::abs(synth.modulationAtPhase())<.0001f);
+  synth.p.modShape=4;require(synth.modulationAtPhase()==-1);}
+ {dvd::Synth source;source.prepare(48000);source.trigger(36);
+  dvd::NoteEcho echo;echo.prepare(48000);source.p.ribbonAction=1;source.p.ribbonScale=2;
+  source.p.ribbon=-.9f;echo.updatePatch(source.p,120);
+  for(int i=0;i<6000;++i)echo.next(source,0,false);
+  require(echo.bandStep<0);
+  echo.cancel();require(echo.bandStep==0);}
+ {dvd::Effects fx;fx.prepare(48000);dvd::EffectControls settings;
+  settings.echoHighpass=180;settings.echoLowpass=2400;settings.echoBandShift=1;
+  for(int i=0;i<12000;++i)fx.next(0,120,settings);
+  require(std::abs(fx.echoHighpass-360)<.1f&&std::abs(fx.echoLowpass-4800)<1);}
+ {dvd::GestureLoop loop;
+  dvd::GestureLoop::Frame live{};
+  constexpr double beat=1.0/dvd::GestureLoop::ticksPerBeat;
+  for(int tick=0;tick<2000;++tick){
+   live[dvd::GestureLoop::x]=float(tick);
+   live[dvd::GestureLoop::bandMotion]=float(tick%3);
+   loop.next(live,beat);
+  }
+  loop.replay(1);require(loop.playing&&loop.take.length==384);
+  require(loop.next(live,beat)[dvd::GestureLoop::x]==1616);
+  for(int tick=1;tick<384;++tick)loop.next(live,beat);
+  require(loop.next(live,beat)[dvd::GestureLoop::x]==1616);
+  loop.replay(1);require(!loop.playing);
+  dvd::GestureLoop restored;restored.restore(loop.take);
+  restored.next(live,beat);restored.replay(1);
+  require(restored.next(live,beat*.5)[dvd::GestureLoop::x]==1616);
+  require(restored.next(live,beat*.5)[dvd::GestureLoop::x]==1616.5f);
+ }
  std::cout<<"DSP stability, release, arp octave and panic passed\n";
 }
