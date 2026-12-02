@@ -18,7 +18,7 @@ public:
  AudioProcessorValueTreeState state{*this,nullptr,"DVD",layout()};dvd::Synth synth;MidiKeyboardState keys;
  std::array<std::atomic<float>,256> scope{};std::atomic<unsigned> scopePos{0};std::atomic<float> liveCut{620},liveMod{0};unsigned scopeClock=0;
  Processor():AudioProcessor(BusesProperties().withOutput("Output",AudioChannelSet::stereo(),true)){for(auto& x:scope)x.store(0,std::memory_order_relaxed);setCurrentProgram(5);}
- const String getName()const override{return "DVD BASS";}
+ const String getName()const override{return JucePlugin_Name;}
  bool acceptsMidi()const override{return true;}bool producesMidi()const override{return false;}bool isMidiEffect()const override{return false;}double getTailLengthSeconds()const override{return 3;}
  int getNumPrograms()override{return 12;}int getCurrentProgram()override{return program;}
  const String getProgramName(int i)override{return StringArray{"Electro Pulse","Riot Bass","Knarz","Rubber Bass","Circuit Fault","Raw Circuit","Electro Wire","Electro Square","Sync Stab","Glide Circuit","Clockwork","FM Grit"}[i];}

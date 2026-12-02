@@ -7,7 +7,7 @@ Clone this repository and install Git, CMake 3.22+ and a C++ compiler. JUCE 8.0.
 - Windows x64: install Visual Studio 2022 with Desktop development with C++ and Windows SDK. From a developer terminal run `cmake --preset windows`, `cmake --build --preset windows --parallel 4`, `ctest --preset windows --output-on-failure`.
 - DSP only, no JUCE download: `cmake --preset core && cmake --build --preset core && ctest --preset core --output-on-failure`.
 
-Find the Standalone executable and VST3 (plus AU on macOS) under `build/<preset>/DVDBass_artefacts/Release/`. Open the standalone, choose an audio device if needed, click its keyboard or use MIDI. In a DAW install the appropriate bundle in the usual system or user plug-in folder and rescan. Local unsigned builds may need normal platform trust approval.
+Find the Standalone executable and VST3 (plus AU on macOS) under `build/<preset>/DVDBass_artefacts/Release/`. Open the standalone, choose an audio device if needed, click its keyboard or use MIDI. In a DAW install the appropriate bundle in the usual system or user plug-in folder and rescan. See the [macOS installation guide](docs/MACOS_INSTALL.md) for installing and verifying local builds.
 
 VCO 1 GAIN and VCO 2 GAIN independently control pre-mixer levels; VCO BLEND retains the original crossfade. PURE has more headroom, IRON retains the original analog sound, FAULT adds asymmetric overload and sag. Electro Wire is a clocked oldschool electro starting preset; Electro Square is a reference-fitted single DCO pulse with clocked cutoff S&H and manual MIDI articulation.
 
