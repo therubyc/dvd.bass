@@ -38,5 +38,10 @@ int main(){
  {dvd::Synth s;s.prepare(48000);s.p.glide=.1f;s.p.glideMode=1;s.midi(36,true);for(int i=0;i<1000;++i)s.next();s.midi(48,true);require(s.currentPitch==36);for(int i=0;i<2400;++i)s.next();require(s.currentPitch>44&&s.currentPitch<48);s.midi(48,false);require(s.note==36);}
  {dvd::Synth s;s.p.repeat=2;s.p.shSeed=3456;float vals[8];for(auto& x:vals){s.refreshSH();x=s.heldRandom;}for(float x:vals){s.refreshSH();require(s.heldRandom==x);}s.p.sync=1;s.clockHost(0);float first=s.heldRandom;s.clockHost(2);require(s.heldRandom==first);s.clockHost(0);require(s.heldRandom==first);}
  {dvd::Synth a,b;a.prepare(48000);b.prepare(48000);for(auto* s:{&a,&b}){s->p.wave=0;s->p.mix=1;s->p.oct2=1;s->p.detune=500;s->p.cutoff=16000;s->p.env=0;s->midi(36,true);}b.p.hardSync=1;double d=0;for(int i=0;i<12000;++i){float y=a.next()-b.next();d+=y*y;}require(d>1);b.p.fmRoute=1;b.p.fm=1.5f;for(int i=0;i<24000;++i)require(std::isfinite(b.next()));}
+ {dvd::Synth s;s.prepare(48000);s.p.filterAttack=.05f;s.p.filterDecay=.04f;s.p.filterSustain=.4f;s.p.filterRelease=.025f;s.trigger(36);
+  for(int i=0;i<1200;++i)s.advanceFilterEnvelope();require(std::abs(s.fe-.5f)<.002f);
+  for(int i=0;i<15000;++i)s.advanceFilterEnvelope();require(std::abs(s.fe-.4f)<.002f);
+  s.on=false;for(int i=0;i<6000;++i)s.advanceFilterEnvelope();require(s.fe<.004f);}
+ {dvd::Synth s;s.trigger(36);s.p.ribbonScale=1;s.ribbonPosition=3.f/7;require(s.ribbonOffset()==5);s.ribbonPosition=-3.f/7;require(s.ribbonOffset()==-5);s.p.ribbonScale=2;s.ribbonPosition=2.f/7;require(s.ribbonOffset()==3);s.p.ribbon=0;for(int i=0;i<24000;++i)s.next();require(s.ribbonPosition==0);}
  std::cout<<"DSP stability, release, arp octave and panic passed\n";
 }

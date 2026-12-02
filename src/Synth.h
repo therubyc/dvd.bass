@@ -91,12 +91,16 @@ inline float analogVco(float v,int shape,float colour){
 struct Params {
  float cutoff=620,res=.35f,drive=1.5f,mix=.4f,pwm=.46f,detune=7,env=2.2f,attack=.005f,decay=.18f,sustain=.45f,release=.12f,sh=0,swing=.12f,gate=.58f,volume=.58f,x=0,y=0,ribbon=0,pad=0;
  float gain1=1,gain2=1,tune1=0,oct1=0,oct2=0,glide=0,fm=0,shSlew=0,shSeed=12345;
+ float filterAttack=0,filterDecay=0,filterSustain=0,filterRelease=0;
+ int ribbonScale=0,ribbonRoot=0;
  int hardSync=0,fmRoute=0,glideMode=0,repeat=0,shRate=0;
  int wave=0,wave2=0,mode=0,arp=0,octaves=1,sync=0,rate=4;
 };
 struct Synth {
  Params p; float sr=48000,bpm=120,amp=0,fe=0,cut=620,heldRandom=0;
  std::array<bool,128> held{}; std::array<uint64_t,128> order{}; uint64_t serial=0; int note=-1; unsigned step=0; bool wasArp=false;
+ bool filterAttacking=false;
+ float ribbonPosition=0,pureMakeup=1;
  bool on=false,attackStage=false,pitchReady=false; float phase=2,shPhase=1,currentPitch=0,shValue=0,lastA=0,lastB=0; unsigned shIndex=0; uint32_t lastSeed=12345; int lastRepeat=0; int64_t hostStep=0; bool hostLocked=false,hostStepReady=false;
  Osc a,b; Ladder ladder; Decimator decimator; float oscGainA=1,oscGainB=1,modePure=0,modeFault=0,rail=0; bool circuitInitialized=false; float driftA=0,driftB=0,driftTargetA=0,driftTargetB=0,dc=0; unsigned driftClock=0; uint32_t rng=12345, analogRng=654321;
  float analogRandom(){analogRng^=analogRng<<13;analogRng^=analogRng>>17;analogRng^=analogRng<<5;return float(analogRng>>8)/8388608.f-1;}
@@ -124,7 +128,11 @@ struct Synth {
   bool overlap=on;
   if(!pitchReady||p.glide<=0||(p.glideMode==1&&!overlap)){currentPitch=float(n);pitchReady=true;}
   note=n;on=true;
-  if(!(p.glideMode==1&&overlap)){attackStage=true;fe=1;}
+  if(!(p.glideMode==1&&overlap)){
+   attackStage=true;
+   filterAttacking=p.filterAttack>0;
+   if(!filterAttacking)fe=1;
+  }
   if(p.sync==2){refreshSH();shPhase=0;}
  }
  void midi(int n,bool down){
@@ -135,6 +143,32 @@ struct Synth {
    if(best<0)on=false;else if(best!=note)trigger(best);}
  }
  void panic(){held.fill(false);on=false;}
+ void advanceFilterEnvelope(){
+  if(on&&filterAttacking&&p.filterAttack>0){
+   fe=std::min(1.f,fe+1.f/(sr*p.filterAttack));
+   filterAttacking=fe<1;
+   return;
+  }
+  filterAttacking=false;
+  float seconds=on?p.filterDecay:p.filterRelease;
+  if(seconds<=0)seconds=p.decay;
+  float target=on?p.filterSustain:0;
+  float coefficient=std::exp(-1/(sr*std::max(.001f,seconds)));
+  fe=target+(fe-target)*coefficient;
+ }
+ float ribbonOffset() const{
+  if(p.ribbonScale==0)return 12*ribbonPosition;
+  constexpr std::array<unsigned,3> scales{0b101010110101,0b010110101101,0b011010101101};
+  const int degrees=int(std::round(7*std::abs(ribbonPosition)));
+  if(degrees==0||note<0)return 0;
+  const unsigned mask=scales[std::clamp(p.ribbonScale,1,3)-1];
+  const int direction=ribbonPosition>0?1:-1;
+  int pitch=note;
+  for(int step=0;step<degrees;++step){
+   do{pitch+=direction;}while(!(mask&(1u<<((pitch-p.ribbonRoot+120)%12))));
+  }
+  return float(pitch-note);
+ }
  float next(){
   int count=0;for(bool h:held)count+=h;
   float inc=bpm/60.f*p.rate/sr;
@@ -159,10 +193,14 @@ struct Synth {
   else shValue+=(1-std::exp(-1/(sr*std::max(.0001f,p.shSlew))))*(heldRandom-shValue);
   if(attackStage&&on){amp+=(1.2f-amp)*(1-std::exp(-1.792f/(std::max(.001f,p.attack)*sr)));if(amp>=1){amp=1;attackStage=false;}}
   else {float target=on?p.sustain:0;float tau=on?p.decay:p.release;amp+=(target-amp)*(1-std::exp(-1/(sr*std::max(.001f,tau))));}
-  fe*=std::exp(-1/(sr*std::max(.001f,p.decay)));
+  advanceFilterEnvelope();
+  float ribbonTarget=clamp(p.ribbon,-1,1);
+  const float ribbonTime=ribbonTarget==0?.045f:.003f;
+  ribbonPosition+=(1-std::exp(-1/(sr*ribbonTime)))*(ribbonTarget-ribbonPosition);
+  if(std::abs(ribbonPosition)<.0001f)ribbonPosition=0;
   if(p.glide<=0||!pitchReady)currentPitch=float(note);
   else currentPitch+=(1-std::exp(-3.f/(sr*std::max(.001f,p.glide))))*(note-currentPitch);
-  float hz=440*std::exp2((currentPitch-69+p.ribbon*12)/12.f);
+  float hz=440*std::exp2((currentPitch-69+ribbonOffset())/12.f);
   // Slow independent VCO drift is separate from musical sample-and-hold.
   if(++driftClock>=unsigned(sr*.04f)){driftClock=0;driftTargetA=analogRandom();driftTargetB=analogRandom();}
   float driftSlew=1-std::exp(-1/(sr*.12f));
@@ -216,7 +254,10 @@ struct Synth {
   }
   float sample=decimator.output();
   dc+=(1-std::exp(-2*pi*8/sr))*(sample-dc);
-  return clamp((sample-dc)*p.volume,-.98f,.98f);
+  // Output trim follows drive in PURE without changing the feedback or saturation stages.
+  const float gainDb=modePure*(2.f+.8f*clamp(p.drive,0,5));
+  pureMakeup+=smooth*(std::exp2(gainDb/6.0206f)-pureMakeup);
+  return clamp((sample-dc)*p.volume*pureMakeup,-.98f,.98f);
  }
 };
 }
