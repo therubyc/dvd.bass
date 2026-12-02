@@ -1,4 +1,5 @@
 #include "Effects.h"
+#include "GestureLoop.h"
 #include <iostream>
 #include <cstdlib>
 void require(bool v){if(!v)std::abort();}
@@ -121,5 +122,23 @@ int main(){
   settings.echoHighpass=180;settings.echoLowpass=2400;settings.echoBandShift=1;
   for(int i=0;i<12000;++i)fx.next(0,120,settings);
   require(std::abs(fx.echoHighpass-360)<.1f&&std::abs(fx.echoLowpass-4800)<1);}
+ {dvd::GestureLoop loop;
+  dvd::GestureLoop::Frame live{};
+  constexpr double beat=1.0/dvd::GestureLoop::ticksPerBeat;
+  for(int tick=0;tick<2000;++tick){
+   live[dvd::GestureLoop::x]=float(tick);
+   live[dvd::GestureLoop::bandMotion]=float(tick%3);
+   loop.next(live,beat);
+  }
+  loop.replay(1);require(loop.playing&&loop.take.length==384);
+  require(loop.next(live,beat)[dvd::GestureLoop::x]==1616);
+  for(int tick=1;tick<384;++tick)loop.next(live,beat);
+  require(loop.next(live,beat)[dvd::GestureLoop::x]==1616);
+  loop.replay(1);require(!loop.playing);
+  dvd::GestureLoop restored;restored.restore(loop.take);
+  restored.next(live,beat);restored.replay(1);
+  require(restored.next(live,beat*.5)[dvd::GestureLoop::x]==1616);
+  require(restored.next(live,beat*.5)[dvd::GestureLoop::x]==1616.5f);
+ }
  std::cout<<"DSP stability, release, arp octave and panic passed\n";
 }

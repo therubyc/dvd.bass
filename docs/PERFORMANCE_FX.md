@@ -38,3 +38,10 @@ PUNCH can be momentary (**HOLD**) or latched (**TOGGLE**).
 With **NOTE ECHO** on the ribbon, **NOTE FOLLOW** in FX / PLAY controls how much each echo pitch moves both cutoffs. The graph shows the active response and the handles edit the underlying band. The **Spring Steps** preset has this routing enabled.
 
 In Live, arm Arrangement Automation and start Arrangement Record. Click **REC BAND** in the open plugin editor, switch back to SYNTH and play the ribbon in NOTE ECHO mode. The captured motion is exposed to the host as **Echo Band Motion**. Click REC BAND again to finish the gesture, then select **PLAYBACK** in the band mode menu to replay that lane. LIVE derives the movement from the note repeats, and PLAYBACK uses the automation lane. The editor sends changes from a message-thread timer, with timing subject to the host and the audio buffer size. Keep the editor open while recording. The DAW controls where automation is written.
+
+
+## Automatic gesture capture
+
+While audio is processing, dvd.bass continuously records the last four bars of controls into a beat-relative ring buffer. Choose 1, 2 or 4 bars and click **REPLAY** in the top bar. Playback starts immediately and loops the chosen window at the current tempo. **STOP** returns to the live controls. Capture resumes after stopping. The window uses four beats per bar, and the standalone clock uses the plugin's fallback tempo. If fewer beats are available, the oldest captured position fills the missing part at the beginning.
+
+The loop includes XY, Ribbon, Punch, cutoff, resonance, drive, the four FX surfaces, both echo filter edges and the generated Echo Band Motion. It records movement over the current patch. Note Echo can retrigger from the replayed Ribbon when you feed the instrument notes in Note Echo mode. Play a note or MIDI clip to hear the gesture. Host automation values stay editable while the internal loop runs. The last selected loop is saved in the project state and is available after reopening.

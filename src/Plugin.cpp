@@ -1,5 +1,8 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "Effects.h"
+#include "GestureLoop.h"
+#include <cstring>
+#include <mutex>
 #include <atomic>
 using namespace juce;
 struct Spec{const char* id;float lo,hi,def;};
@@ -18,6 +21,11 @@ public:
  AudioProcessorValueTreeState state{*this,nullptr,"DVD",layout()};dvd::Synth synth;
  dvd::Effects effects;
  dvd::NoteEcho noteEcho;
+ using Loop=dvd::GestureLoop;
+ Loop gestureLoop;
+ std::atomic<bool> replayRequested{false},gesturePlaying{false};
+ std::atomic<int> gestureBars{1};
+ std::atomic<float> gestureProgress{0};
  MidiKeyboardState keys;
  std::atomic<bool> strikeRequested{false};
  std::array<std::atomic<float>,4> fxActivity;
@@ -47,7 +55,7 @@ public:
  void set(const char* id,float v){if(auto* p=state.getParameter(id))p->setValueNotifyingHost(p->convertTo0to1(v));}
  float get(const char* id){return state.getRawParameterValue(id)->load();}
  int choice(const char* id){auto* c=dynamic_cast<AudioParameterChoice*>(state.getParameter(id));return c?c->getIndex():0;}
- void prepareToPlay(double sr,int)override{synth.prepare(float(sr));effects.prepare(float(sr));noteEcho.prepare(float(sr));setLatencySamples(11);}
+ void prepareToPlay(double sr,int)override{synth.prepare(float(sr));effects.prepare(float(sr));noteEcho.prepare(float(sr));gestureLoop.stop();gestureLoop.clearHistory();setLatencySamples(11);}
  void releaseResources()override{synth.panic();noteEcho.cancel();}
  bool isBusesLayoutSupported(const BusesLayout& l)const override{return l.getMainOutputChannelSet()==AudioChannelSet::mono()||l.getMainOutputChannelSet()==AudioChannelSet::stereo();}
  void processBlock(AudioBuffer<float>& buf,MidiBuffer& midi)override{
@@ -70,6 +78,10 @@ public:
   if(previousHostClock&&!hostClock)noteEcho.cancel();
   previousHostClock=hostClock;
   noteEcho.updatePatch(p,synth.bpm);
+  Loop::Frame live{p.x,p.y,p.ribbon,p.pad,p.cutoff,p.res,p.drive,p.triTone,p.triMix,
+                   fx.echoX,fx.echoY,fx.echoHighpass,fx.echoLowpass,fx.chorusX,fx.chorusY,fx.spaceX,fx.spaceY,0};
+  syncGestureState();
+  if(replayRequested.exchange(false,std::memory_order_relaxed))gestureLoop.replay(gestureBars.load(std::memory_order_relaxed));
   auto event=midi.begin();
   const double ppqPerSample=double(synth.bpm)/(60*synth.sr);
   bool strike=buf.getNumSamples()>0&&strikeRequested.exchange(false,std::memory_order_relaxed);
@@ -83,11 +95,25 @@ public:
     else if(m.isAllNotesOff()||m.isAllSoundOff()){synth.panic();noteEcho.cancel();}
     ++event;
    }
+   live[Loop::bandMotion]=playBandAutomation?recordedBandMotion:echoFollow*noteEcho.bandStep;
+   const auto motion=gestureLoop.next(live,ppqPerSample);
+   if(gestureLoop.playing){
+    p.x=motion[Loop::x];p.y=motion[Loop::y];p.ribbon=motion[Loop::ribbon];p.pad=motion[Loop::punch];
+    p.cutoff=motion[Loop::cutoff];p.res=motion[Loop::resonance];p.drive=motion[Loop::drive];
+    p.triTone=motion[Loop::triX];p.triMix=motion[Loop::triY];
+    noteEcho.voice.p.x=p.x;noteEcho.voice.p.y=p.y;noteEcho.voice.p.pad=p.pad;
+    noteEcho.voice.p.cutoff=p.cutoff;noteEcho.voice.p.res=p.res;noteEcho.voice.p.drive=p.drive;
+    noteEcho.voice.p.triTone=p.triTone;noteEcho.voice.p.triMix=p.triMix;
+    fx.echoX=motion[Loop::echoX];fx.echoY=motion[Loop::echoY];
+    fx.echoHighpass=motion[Loop::echoHP];fx.echoLowpass=motion[Loop::echoLP];
+    fx.chorusX=motion[Loop::chorusX];fx.chorusY=motion[Loop::chorusY];
+    fx.spaceX=motion[Loop::spaceX];fx.spaceY=motion[Loop::spaceY];
+   }
    const double ppq=startPpq+i*ppqPerSample;
    if(hostClock&&p.sync==1)synth.clockHost(ppq);
    const float dry=synth.next();
    const float notes=noteEcho.next(synth,ppq,hostClock);
-   fx.echoBandShift=playBandAutomation?recordedBandMotion:echoFollow*noteEcho.bandStep;
+   fx.echoBandShift=gestureLoop.playing?motion[Loop::bandMotion]:(playBandAutomation?recordedBandMotion:echoFollow*noteEcho.bandStep);
    const auto stereo=effects.next(dvd::clamp(dry+notes,-.98f,.98f),synth.bpm,fx,strike&&i==0);
    peaks[0]=std::max(peaks[0],synth.triMeter);
    for(std::size_t k=0;k<effects.activity.size();++k)peaks[k+1]=std::max(peaks[k+1],effects.activity[k]);
@@ -102,6 +128,9 @@ public:
    buf.setSample(0,i,buf.getNumChannels()==1?mid:stereo[0]);
    if(buf.getNumChannels()>1)buf.setSample(1,i,stereo[1]);
   }
+  gesturePlaying.store(gestureLoop.playing,std::memory_order_relaxed);
+  gestureProgress.store(gestureLoop.progress(),std::memory_order_relaxed);
+  syncGestureState();
   for(std::size_t k=0;k<peaks.size();++k)
    fxActivity[k].store(std::max(peaks[k],fxActivity[k].load(std::memory_order_relaxed)*.88f),std::memory_order_relaxed);
   liveNoteEcho.store(std::max(echoPeak,liveNoteEcho.load(std::memory_order_relaxed)*.88f),std::memory_order_relaxed);
@@ -112,9 +141,65 @@ public:
   liveCut.store(synth.cut,std::memory_order_relaxed);liveMod.store(synth.shValue,std::memory_order_relaxed);
  }
  bool hasEditor()const override{return true;}AudioProcessorEditor* createEditor()override;
- void getStateInformation(MemoryBlock& b)override{auto snapshot=state.copyState();for(auto child:snapshot)if(child.getProperty("id").toString()=="ribbon")child.setProperty("value",0.f,nullptr);auto xml=snapshot.createXml();copyXmlToBinary(*xml,b);}
- void setStateInformation(const void* d,int n)override{if(auto xml=getXmlFromBinary(d,n))if(xml->hasTagName(state.state.getType())){auto snapshot=ValueTree::fromXml(*xml);for(auto child:snapshot)if(child.getProperty("id").toString()=="ribbon")child.setProperty("value",0.f,nullptr);state.replaceState(snapshot);}}
-private:int program=0;bool previousHostClock=false;
+ void getStateInformation(MemoryBlock& b)override{
+  auto snapshot=state.copyState();
+  for(auto child:snapshot)if(child.getProperty("id").toString()=="ribbon")child.setProperty("value",0.f,nullptr);
+  {
+   const std::lock_guard<std::mutex> guard(gestureMutex);
+   if(savedTake.length){
+    MemoryBlock data(savedTake.frames.data(),std::size_t(savedTake.length)*sizeof(Loop::Frame));
+    snapshot.setProperty("gestureV1",data.toBase64Encoding(),nullptr);
+   }
+  }
+  snapshot.setProperty("gestureBars",gestureBars.load(std::memory_order_relaxed),nullptr);
+  auto xml=snapshot.createXml();
+  copyXmlToBinary(*xml,b);
+ }
+ void setStateInformation(const void* data,int bytes)override{
+  auto xml=getXmlFromBinary(data,bytes);
+  if(!xml||!xml->hasTagName(state.state.getType()))return;
+  auto snapshot=ValueTree::fromXml(*xml);
+  for(auto child:snapshot)if(child.getProperty("id").toString()=="ribbon")child.setProperty("value",0.f,nullptr);
+  const int bars=int(snapshot.getProperty("gestureBars",1));
+  gestureBars.store(bars==2||bars==4?bars:1,std::memory_order_relaxed);
+  const auto encoded=snapshot.getProperty("gestureV1").toString();
+  snapshot.removeProperty("gestureV1",nullptr);
+  snapshot.removeProperty("gestureBars",nullptr);
+  state.replaceState(snapshot);
+  {
+   const std::lock_guard<std::mutex> guard(gestureMutex);
+   savedTake.length=0;
+   MemoryBlock raw;
+   if(encoded.length()<int(sizeof(savedTake.frames)*2)&&raw.fromBase64Encoding(encoded)&&
+      raw.getSize()>0&&raw.getSize()<=sizeof(savedTake.frames)&&raw.getSize()%(4*Loop::ticksPerBeat*sizeof(Loop::Frame))==0){
+    std::memcpy(savedTake.frames.data(),raw.getData(),raw.getSize());
+    savedTake.length=int(raw.getSize()/sizeof(Loop::Frame));
+    constexpr Loop::Frame minimum{-1,-1,-1,0,25,0,.5f,0,0,0,0,20,25,0,0,0,0,-3};
+    constexpr Loop::Frame maximum{1,1,1,1,16000,1,5,1,1,1,1,10000,20000,1,1,1,1,3};
+    for(int tick=0;tick<savedTake.length;++tick)
+     for(int lane=0;lane<Loop::laneCount;++lane){
+      auto& value=savedTake.frames[std::size_t(tick)][std::size_t(lane)];
+      value=std::isfinite(value)?dvd::clamp(value,minimum[lane],maximum[lane]):minimum[lane];
+     }
+   }
+   restoreGesture.store(true,std::memory_order_release);
+  }
+ }
+private:
+ int program=0;
+ bool previousHostClock=false;
+ std::mutex gestureMutex;
+ Loop::Take savedTake;
+ std::atomic<bool> restoreGesture{false};
+ unsigned savedGeneration=0;
+ void syncGestureState(){
+  if(!restoreGesture.load(std::memory_order_acquire)&&savedGeneration==gestureLoop.generation)return;
+  const std::unique_lock<std::mutex> guard(gestureMutex,std::try_to_lock);
+  if(!guard.owns_lock())return;
+  if(restoreGesture.exchange(false,std::memory_order_acq_rel))gestureLoop.restore(savedTake);
+  else savedTake=gestureLoop.take;
+  savedGeneration=gestureLoop.generation;
+ }
 };
 class XY final:public Component{
  Processor& p;
@@ -312,6 +397,10 @@ public:
   const float noteGlow=jlimit(0.f,1.f,p.liveNoteEcho.load(std::memory_order_relaxed)*6.f);
   g.setColour(Colour(0xfff7ab73).withAlpha(.25f+.75f*noteGlow));
   g.drawText("NOTE ECHO",getWidth()-100,5,90,22,Justification::centredRight);
+  if(p.gesturePlaying.load(std::memory_order_relaxed)){
+   g.setColour(Colour(0xfff5d875));
+   g.fillRect(r.getX(),r.getBottom()+2,r.getWidth()*p.gestureProgress.load(std::memory_order_relaxed),2.f);
+  }
   g.setColour(Colour(0xffb7c4a5));g.setFont(12.f);g.drawText("CUTOFF "+String(p.liveCut.load(),0)+" Hz   MOD "+String(m,2)+"   ECHO "+String(p.liveBandMotion.load()*12,1)+" st",8,getHeight()-20,getWidth()-16,17,Justification::centredLeft);
  }
 };
@@ -334,7 +423,8 @@ class Editor final:public AudioProcessorEditor,private Timer{
  std::vector<std::unique_ptr<AudioProcessorValueTreeState::SliderAttachment>> sa;
  std::vector<std::unique_ptr<AudioProcessorValueTreeState::ComboBoxAttachment>> ca;
  MidiKeyboardComponent keyboard;XY xy;SignalField field;ComboBox presets;
- TextButton pad{"PUNCH"},effectPage{"FX / PLAY"},strike{"STRIKE"},recordBand{"REC BAND"};
+ TextButton pad{"PUNCH"},effectPage{"FX / PLAY"},strike{"STRIKE"},recordBand{"REC BAND"},replayGesture{"REPLAY"};
+ ComboBox captureLength;
  bool punchHeld=false,recordingBand=false;
  float lastRecordedBand=0;
  Component rack;
@@ -381,6 +471,12 @@ public:Editor(Processor& proc):AudioProcessorEditor(proc),p(proc),keyboard(p.key
    param->beginChangeGesture();p.set("pad",p.get("pad")>.5f?0.f:1.f);param->endChangeGesture();
   };
   addAndMakeVisible(effectPage);
+  addAndMakeVisible(replayGesture);
+  replayGesture.onClick=[this]{p.replayRequested.store(true,std::memory_order_relaxed);};
+  addAndMakeVisible(captureLength);
+  captureLength.addItem("1 BAR",1);captureLength.addItem("2 BARS",2);captureLength.addItem("4 BARS",4);
+  captureLength.setSelectedId(p.gestureBars.load(),dontSendNotification);
+  captureLength.onChange=[this]{p.gestureBars.store(captureLength.getSelectedId(),std::memory_order_relaxed);};
   effectPage.onClick=[this]{showEffects=!showEffects;updatePage();};
   rack.setInterceptsMouseClicks(false,true);
   addChildComponent(rack);
@@ -431,6 +527,10 @@ public:Editor(Processor& proc):AudioProcessorEditor(proc),p(proc),keyboard(p.key
  }
  void timerCallback()override{
   pad.setToggleState(p.get("pad")>.5f,dontSendNotification);
+  const bool replaying=p.gesturePlaying.load(std::memory_order_relaxed);
+  replayGesture.setButtonText(replaying?"STOP":"REPLAY");
+  replayGesture.setToggleState(replaying,dontSendNotification);
+  if(!captureLength.isPopupActive())captureLength.setSelectedId(p.gestureBars.load(std::memory_order_relaxed),dontSendNotification);
   if(!recordingBand)return;
   if(p.choice("echoBandMode")==1){setBandRecording(false);return;}
   const float motion=p.liveBandMotion.load(std::memory_order_relaxed);
@@ -456,6 +556,7 @@ public:Editor(Processor& proc):AudioProcessorEditor(proc),p(proc),keyboard(p.key
  }
  void resized()override{
   presets.setBounds(940,7,246,28);effectPage.setBounds(804,7,124,28);
+  captureLength.setBounds(590,7,86,28);replayGesture.setBounds(684,7,108,28);
   auto tile=[&](const char* id,int x,int y,int w,int h=42){int i=knobIds.indexOf(id);if(i>=0){labels[i]->setBounds(x,y,w,15);knobs[i]->setBounds(x,y+15,w,h-15);}};
   auto choiceAt=[&](const char* id,int x,int y,int w){int i=comboIds.indexOf(id);if(i>=0)combos[i]->setBounds(x,y,w,24);};
   choiceAt("wave",22,94,130);choiceAt("wave2",161,94,130);choiceAt("oct1",22,134,130);choiceAt("oct2",161,134,130);
