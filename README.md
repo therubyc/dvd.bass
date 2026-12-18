@@ -16,4 +16,6 @@ See [DSP notes](docs/DSP.md) and [status / roadmap](docs/STATUS.md).
 
 0.3 adds VCO octave/tune, directional hard sync and exponential FM, legato/always glide, independent S&H clock, slew and seeded repeats. The Signal Field shows the live output, cutoff and S&H. New presets: Sync Stab, Glide Circuit, Clockwork, FM Grit. Existing preset IDs remain unchanged.
 
+0.4 brings the Round 6 front panel: a pixel-drawn device with one compartment per module (OSC, MIX, CIRCUIT, LADDER, VCA, MOD, ENV, PLAY). Each compartment has its own glass window to edit in (drag the coloured handles) and its hardware controls underneath; double-click resets. The panel runs in the system web view (WebView2 on Windows, WebKit on macOS) and is resizable at 4:3; 1280x960 is pixel-exact. **EXTRA** opens the full 0.3 panel with effects, gesture loop and every parameter; **< PANEL** returns. New sound parameters: sub oscillator (`sub`, `subOct` -1/-2), white noise (`noise`), filter key tracking (`keyTrack`), VCA mode ENV/GATE (`vcaMode`) and PITCH as a fourth mod target. Existing parameter IDs are unchanged. Fonts: Inter and JetBrains Mono (SIL OFL 1.1, licences in `ui/fonts/`).
+
 See [Performance FX](docs/PERFORMANCE_FX.md) for the playable surfaces, Note Echo and DSP references.

@@ -93,7 +93,8 @@ struct Params {
  float gain1=1,gain2=1,tune1=0,oct1=0,oct2=0,glide=0,fm=0,shSlew=0,shSeed=12345;
  float filterAttack=0,filterDecay=0,filterSustain=0,filterRelease=0;
  float triMix=0,triTone=.5f,triDecay=.07f;
- int modShape=0,modTarget=0;
+ float sub=0,noise=0,keyTrack=0;
+ int modShape=0,modTarget=0,subOct=0,vcaMode=0;
  int ribbonScale=0,ribbonRoot=0,ribbonAction=0;
  int hardSync=0,fmRoute=0,glideMode=0,repeat=0,shRate=0;
  int wave=0,wave2=0,mode=0,arp=0,octaves=1,sync=0,rate=4;
@@ -105,7 +106,8 @@ struct Synth {
  float ribbonPosition=0,pureMakeup=1;
  float triEnvelope=0,triLow=0,triWet=0,triMeter=0;
  bool on=false,attackStage=false,pitchReady=false; float phase=2,shPhase=1,currentPitch=0,shValue=0,lastA=0,lastB=0; unsigned shIndex=0; uint32_t lastSeed=12345; int lastRepeat=0; int64_t hostStep=0; bool hostLocked=false,hostStepReady=false;
- Osc a,b; Ladder ladder; Decimator decimator; float oscGainA=1,oscGainB=1,modePure=0,modeFault=0,rail=0; bool circuitInitialized=false; float driftA=0,driftB=0,driftTargetA=0,driftTargetB=0,dc=0; unsigned driftClock=0; uint32_t rng=12345, analogRng=654321;
+ Osc a,b,subOsc; Ladder ladder; Decimator decimator; float oscGainA=1,oscGainB=1,modePure=0,modeFault=0,rail=0; bool circuitInitialized=false; float driftA=0,driftB=0,driftTargetA=0,driftTargetB=0,dc=0; unsigned driftClock=0; uint32_t rng=12345, analogRng=654321, noiseRng=24680;
+ float noiseSample(){noiseRng^=noiseRng<<13;noiseRng^=noiseRng>>17;noiseRng^=noiseRng<<5;return float(noiseRng>>8)/8388608.f-1;}
  float analogRandom(){analogRng^=analogRng<<13;analogRng^=analogRng>>17;analogRng^=analogRng<<5;return float(analogRng>>8)/8388608.f-1;}
  float random(){rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;return float(rng>>8)/8388608.f-1;}
  void prepare(float s){*this=Synth{};sr=s;}
@@ -211,7 +213,8 @@ struct Synth {
   const float modulation=modulationAtPhase();
   if(p.shSlew<=0)shValue=modulation;
   else shValue+=(1-std::exp(-1/(sr*std::max(.0001f,p.shSlew))))*(modulation-shValue);
-  if(attackStage&&on){amp+=(1.2f-amp)*(1-std::exp(-1.792f/(std::max(.001f,p.attack)*sr)));if(amp>=1){amp=1;attackStage=false;}}
+  if(p.vcaMode==1){attackStage=false;amp+=(float(on)-amp)*(1-std::exp(-1/(sr*.002f)));}
+  else if(attackStage&&on){amp+=(1.2f-amp)*(1-std::exp(-1.792f/(std::max(.001f,p.attack)*sr)));if(amp>=1){amp=1;attackStage=false;}}
   else {float target=on?p.sustain:0;float tau=on?p.decay:p.release;amp+=(target-amp)*(1-std::exp(-1/(sr*std::max(.001f,tau))));}
   advanceFilterEnvelope();
   float ribbonTarget=clamp(p.ribbon,-1,1);
@@ -220,7 +223,8 @@ struct Synth {
   if(std::abs(ribbonPosition)<.0001f)ribbonPosition=0;
   if(p.glide<=0||!pitchReady)currentPitch=float(note);
   else currentPitch+=(1-std::exp(-3.f/(sr*std::max(.001f,p.glide))))*(note-currentPitch);
-  float hz=440*std::exp2((currentPitch-69+ribbonOffset())/12.f);
+  const float modPitch=p.modTarget==3?p.sh*shValue*3.f:0.f;
+  float hz=440*std::exp2((currentPitch-69+ribbonOffset()+modPitch)/12.f);
   // Slow independent VCO drift is separate from musical sample-and-hold.
   if(++driftClock>=unsigned(sr*.04f)){driftClock=0;driftTargetA=analogRandom();driftTargetB=analogRandom();}
   float driftSlew=1-std::exp(-1/(sr*.12f));
@@ -233,7 +237,8 @@ struct Synth {
   modePure+=smooth*((p.mode==0?1.f:0.f)-modePure);
   modeFault+=smooth*((p.mode==2?1.f:0.f)-modeFault);
   float colour=.39f-.25f*modePure+.26f*modeFault;
-  float goal=clamp(p.cutoff*std::exp2(p.env*fe+(p.modTarget==0?p.sh*shValue:0.f)+p.y*3),25.f,sr*.38f);
+  const float keyOctaves=note>=0?clamp(p.keyTrack,0,1)*(currentPitch-48)/12.f:0.f;
+  float goal=clamp(p.cutoff*std::exp2(p.env*fe+(p.modTarget==0?p.sh*shValue:0.f)+p.y*3+keyOctaves),25.f,sr*.38f);
   cut+=(1-std::exp(-1/(sr*.0014f)))*(goal-cut);
   float rate=sr*4;
   float freqA=hz*std::exp2(p.oct1+p.tune1/1200)*(p.wave==3?1:std::exp2((driftA*colour*8)/1200));
@@ -262,6 +267,10 @@ struct Synth {
    if(p.wave2==1)u+=.12f*(2*b.p-1)*(1-.35f*modePure);
    u=analogVco(u,p.wave2,colour*.85f);
    float mix=v*(1-p.mix)*oscGainA+u*p.mix*oscGainB;
+   // Sub oscillator (square, one or two octaves below VCO 1) and white noise join before the biased mixer.
+   if(p.sub>0)mix+=clamp(p.sub,0,1)*.75f*subOsc.next(fa*(p.subOct?.25f:.5f),rate,1,.5f);
+   else subOsc.p=a.p*(p.subOct?.25f:.5f);
+   if(p.noise>0)mix+=clamp(p.noise,0,1)*.5f*noiseSample();
    // Biased mixer creates even harmonics and intermodulation before filtering.
    float gain=driven*(1+colour*.8f), bias=colour*.22f;
    // IRON is the original 0.2 sound. PURE deliberately has more headroom.

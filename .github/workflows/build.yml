@@ -13,7 +13,18 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - run: cmake --preset ${{ matrix.preset }}
+      - name: Fetch WebView2 SDK
+        if: matrix.preset == 'windows'
+        shell: pwsh
+        run: |
+          nuget install Microsoft.Web.WebView2 -Version 1.0.3485.44 -OutputDirectory "$env:RUNNER_TEMP\nuget" -NonInteractive
+          "WEBVIEW2_DIR=$env:RUNNER_TEMP\nuget" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Configure (Windows)
+        if: matrix.preset == 'windows'
+        run: cmake --preset windows "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=${{ env.WEBVIEW2_DIR }}"
+      - name: Configure (macOS)
+        if: matrix.preset == 'mac'
+        run: cmake --preset mac
       - run: cmake --build --preset ${{ matrix.preset }} --parallel 4
       - run: ctest --preset ${{ matrix.preset }} --output-on-failure
       - name: Include macOS installation guide

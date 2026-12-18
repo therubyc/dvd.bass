@@ -2,7 +2,7 @@
 #include "GestureLoop.h"
 #include <iostream>
 #include <cstdlib>
-void require(bool v){if(!v)std::abort();}
+#define require(v) do{if(!(v)){std::cerr<<"FAIL line "<<__LINE__<<"\n";std::abort();}}while(0)
 int main(){
  {dvd::Synth s; require(s.note==-1);s.midi(60,true);s.midi(64,true);require(s.note==64);s.midi(64,false);require(s.note==60);s.midi(60,false);require(!s.on);}
  for(float rate:{44100.f,48000.f,96000.f})for(int mode=0;mode<3;++mode){
@@ -141,4 +141,11 @@ int main(){
   require(restored.next(live,beat*.5)[dvd::GestureLoop::x]==1616.5f);
  }
  std::cout<<"DSP stability, release, arp octave and panic passed\n";
+ // 0.4: sub oscillator, noise, VCA gate, key tracking and pitch modulation.
+ {auto run=[](float sub,float noise,int subOct){dvd::Synth s;s.prepare(48000);s.p.gain1=0;s.p.gain2=0;s.p.sub=sub;s.p.noise=noise;s.p.subOct=subOct;s.p.cutoff=16000;s.p.env=0;s.p.sustain=1;s.midi(36,true);double e=0;for(int i=0;i<24000;++i){float x=s.next();require(std::isfinite(x));if(i>4800)e+=x*x;}return e;};
+  require(run(0,0,0)<1e-3);require(run(1,0,0)>1);require(run(1,0,1)>1);require(run(0,1,0)>1);}
+ {dvd::Synth s;s.prepare(48000);s.p.vcaMode=1;s.p.attack=1;s.p.sustain=.1f;s.midi(36,true);for(int i=0;i<960;++i)s.next();require(s.amp>.99f);s.midi(36,false);for(int i=0;i<960;++i)s.next();require(s.amp<.01f);}
+ {auto cutAt=[](int note,float key){dvd::Synth s;s.prepare(48000);s.p.keyTrack=key;s.p.env=0;s.p.cutoff=500;s.midi(note,true);for(int i=0;i<4800;++i)s.next();return s.cut;};
+  require(std::abs(cutAt(72,0)-cutAt(48,0))<1);require(cutAt(72,1)>3.5f*cutAt(48,1));}
+ {dvd::Synth s;s.prepare(48000);s.p.modTarget=3;s.p.sh=4;s.p.modShape=4;s.midi(60,true);for(int i=0;i<48000;++i)require(std::isfinite(s.next()));}
 }
