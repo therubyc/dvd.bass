@@ -25,3 +25,17 @@ The selected hardware saw has near 1/n harmonic amplitudes. DVD's minimum drive 
 2. Compare isolated VCO waveforms with the 25 apparent octave groups, identifying shape families and pitch before fitting.
 3. Sweep mixer level (one and two oscillators), then fit filter and VCA independently with known settings when hardware captures become available.
 4. For direct Prodigy oscillator reference, obtain clean stationary raw recordings (e.g. Starsky Carr's commercial six-wave pack, or owned hardware), rather than treating MP3 modulation effects as calibrated waveforms.
+
+## Electro reference: user-supplied rendered pulse bass
+An 8.056 s stereo 44.1 kHz float WAV was analyzed locally, with no audio redistributed. Stable windows are overwhelmingly around 65.5 Hz (MIDI 36). The spectral ratios are consistent with a near-50% pulse; second harmonic typically around -40 to -46 dBc. Stable bright windows versus resonant accents show substantial movement of H3/H5/H7, while RMS remains similar. Changes recur on approximately .125 s boundaries (compatible with a 120 BPM sixteenth-note clock; not a verified tempo metadata value). Note durations and gaps vary, so use MIDI articulation rather than a fixed arp gate for the starting preset.
+
+A grid of 720 steady-state renders across circuit, drive, resonance and cutoff was evaluated at MIDI 36. Comparison uses Hann-window harmonic amplitude ratios normalized to the fundamental; this is a fit of selected stable spectra, not inverse reconstruction of the source patch. The best common PURE mode, drive 1.2 and resonance .65 gives:
+
+| State | H3 dBc | H5 dBc | H7 dBc |
+|---|---:|---:|---:|
+| Reference bright | -9.2 | -13.6 | -16.5 |
+| DVD at 1600 Hz | -9.45 | -13.71 | -16.29 |
+| Reference resonant | -5.9 | -3.6 | -20.4 |
+| DVD at 390 Hz | -7.13 | -3.45 | -20.87 |
+
+New factory preset **Electro Square** uses DCO alone, 50% PWM, PURE, drive 1.2, resonance .65, cutoff 1550 Hz, bipolar 2-octave clocked S&H (nominal 388–6200 Hz), quick attack and release, full sustain, no filter envelope, arp off. Feed repeated MIDI C2 (MIDI 36) at 120 BPM with gaps and varied note lengths; turn ARP UP on for a continuous sequence. The preset does not sample the bounce or reproduce its MIDI sequence. A listening comparison still remains necessary.
